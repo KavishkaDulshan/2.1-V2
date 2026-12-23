@@ -6,11 +6,18 @@
 
 static const uint16_t COLOR_BG     = 0x0821; // Very dark blue/black
 static const uint16_t COLOR_TILE   = 0x18E3; // Navy tile
-static const uint16_t COLOR_ACCENT = 0x03FF; // Cyan highlight
+static const uint16_t COLOR_ACCENT = 0x035A; // Blue, dark enough for white text
 static const uint16_t COLOR_TEXT   = 0xFFFF; // White
-static const uint16_t COLOR_DIM    = 0x7BEF; // Gray text
+static const uint16_t COLOR_DIM    = 0xAD55; // Gray text
+static const uint16_t COLOR_OFF    = 0x632C; // Dark gray, for a switch that is off
 static const uint16_t COLOR_ON     = 0x07E0; // Green
+static const uint16_t COLOR_WARN   = 0xFE60; // Yellow
 static const uint16_t COLOR_DANGER = 0xB800; // Dark red
+
+// Capitals are about 2 mm high on the screen, and 2.6 mm in the title font
+static const lgfx::IFont* const FONT_TITLE = &fonts::FreeSansBold12pt7b;
+static const lgfx::IFont* const FONT_BOLD  = &fonts::FreeSansBold9pt7b;
+static const lgfx::IFont* const FONT_TEXT  = &fonts::FreeSans9pt7b;
 
 // Shortens text with ".." until it fits, in the font the sprite is using
 String fitText(LGFX_Sprite* sprite, String text, int maxWidth);
@@ -31,13 +38,14 @@ public:
     bool wantsToClose() const { return _wantsToClose; }
 
 protected:
-    enum { ROW_Y = 48, ROW_PITCH = 44, ROW_H = 40, ROWS_PER_PAGE = 5, BUTTON_Y = 276, BUTTON_H = 36 };
+    enum { ROW_Y = 48, ROW_PITCH = 52, ROW_H = 46, ROWS_PER_PAGE = 4, BUTTON_Y = 264, BUTTON_H = 48 };
 
     LGFX_Sprite* _sprite = nullptr;
     bool _needsRedraw = true;
 
     void close() { _wantsToClose = true; }
     bool isTap() const; // The current touch has not moved away from where it started
+    int16_t touchX() const { return _lastTouchX; }
 
     virtual void onOpen() = 0;
     virtual void onUpdate() {} // Every loop, before touch handling
@@ -49,6 +57,7 @@ protected:
     virtual void onBack() = 0; // The "<" button in the header
     virtual void onDraw() = 0;
 
+    void drawText(const String& text, int x, int y, const lgfx::IFont* font, uint16_t color, textdatum_t datum = middle_center);
     String fitText(String text, int maxWidth) { return ::fitText(_sprite, text, maxWidth); }
     void drawHeader(const String& title);
     void drawMessage(const String& line1, const String& line2);

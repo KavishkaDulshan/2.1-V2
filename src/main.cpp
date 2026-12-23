@@ -17,13 +17,13 @@
 #include "RobotControl.h"
 #include "ChatUI.h"
 #include "ClockUI.h"
-#include "DashboardUI.h"
 #include "SettingsUI.h"
 #include "WifiSetupUI.h"
 #include "CitySetupUI.h"
 #include "ApiKeyUI.h"
 #include "GroqClient.h"
 #include "MultiNet.h"
+#include "SpeechDetector.h"
 
 // --- UTILITY CONFIG ---
 const char* ntpServer = "pool.ntp.org";
@@ -46,9 +46,13 @@ unsigned long timerDurationMs = 0; // 0 = not running
 
 // Alarm
 int alarmMinute = -1; // Minute of the day on the displayed clock, -1 = off
+AlarmRepeat alarmRepeat = AlarmRepeat::ONCE;
+bool isSnoozing = false;
+unsigned long snoozeStartMs = 0;
+const unsigned long SNOOZE_MS = 10 * 60000UL;
 
 // Ringing, for the alarm or a finished timer
-bool isRinging = false;
+volatile bool isRinging = false;
 unsigned long ringStart = 0;
 const unsigned long RING_MS = 60000;
 
@@ -86,12 +90,11 @@ Adafruit_MPU6050 mpu;
 RobotEyes eyes;
 ChatUI chatUI;
 ClockUI clockUI;
-DashboardUI dashboardUI;
 SettingsUI settingsUI;
 WifiSetupUI wifiSetupUI;
+SpeechDetector speechDetector;
 CitySetupUI citySetupUI;
 ApiKeyUI apiKeyUI;
-bool isDashboardActive = false;
 TouchPage* activePage = nullptr; // Settings or one of its setup pages, nullptr = none
 
 // Display Setup
@@ -177,9 +180,11 @@ TaskHandle_t weatherTaskHandle;
 bool processCameraData();
 
 // --- LLM Recording State ---
-#define MAX_RECORDING_SAMPLES 160000 // 10 seconds at 16kHz
+#define MAX_RECORDING_SAMPLES 240000 // 15 seconds at 16kHz
 int16_t* llm_record_buffer = nullptr;
 volatile bool is_recording_llm = false;
+volatile bool isProbing = false;       // Recording because the sensor is held, but nobody has spoken yet
+volatile bool hasWakeWord = false;     // The recording contains the wake word, so a question is certain
 volatile size_t llm_record_index = 0;
 volatile bool llm_process_pending = false;
 volatile bool llm_busy = false;        // From the end of a recording until the answer has been spoken
@@ -187,16 +192,65 @@ bool chatActive = false;               // From the wake word until the answer ha
 Emotion emotionBeforeChat = NEUTRAL;
 volatile unsigned long chatDoneMs = 0; // When llmTask finished
 volatile unsigned long chatLingerMs = 0; // How long to keep showing the result after that
-volatile bool llm_armed = false;       // True while user holds touch sensor
 volatile unsigned long lastTouchMs = 0; // Global: last millis() touch was HIGH
 
+// --- Hold and speak ---
+// Holding the sensor starts a recording at once. It becomes a chat when the person speaks, otherwise it is dropped:
+// a short press was a tap, and a silent one is petting.
+const unsigned long PRESS_NOISE_MS = 300;  // Sound of the finger on the robot
+const unsigned long WAKE_BUZZ_MS = 500;    // The motor greets when a touch wakes the robot
+const unsigned long TAP_RELEASE_MS = 120;
+const unsigned long MIN_HOLD_MS = 500;
+const unsigned long PROBE_MS = 2000;       // Silent for this long means petting
+const unsigned long END_SILENCE_MS = 1200; // A pause this long ends the question
+const unsigned long NO_QUESTION_MS = 5000; // Nothing said after the wake word, and nobody holds the sensor
+unsigned long probeStartMs = 0;
+bool wasHeldToRecord = false;              // Then letting go of the sensor ends the recording
+
 bool isChatBusy() {
-    return is_recording_llm || llm_process_pending || llm_busy;
+    return (is_recording_llm && !isProbing) || llm_process_pending || llm_busy;
 }
 
-// The robot must not react to its own voice, or to keywords inside a question
+// The robot must not react to its own voice, or to keywords inside a question.
+// Someone who holds the sensor may still begin with the wake word, so it stays on until then
 bool keywordsPaused() {
-    return isChatBusy() || GroqClient::is_tts_playing;
+    return (is_recording_llm && hasWakeWord) || llm_process_pending || llm_busy || GroqClient::is_tts_playing;
+}
+
+// ignoreMs: sound at the start that cannot be speech
+static void startRecording(unsigned long ignoreMs) {
+    is_recording_llm = false;
+    llm_record_index = 0;
+    hasWakeWord = false;
+    wasHeldToRecord = false;
+    speechDetector.start(ignoreMs);
+    is_recording_llm = true;
+}
+
+static void dropRecording() {
+    is_recording_llm = false; // In this order, so isChatBusy() stays false
+    isProbing = false;
+}
+
+// From here on the recording is a question, and the face belongs to the chat
+static void beginChat() {
+    isProbing = false;
+    chatActive = true;
+    hasEmotionOverride = false;
+    innocentOverride   = false;
+    wakeupFromTouch    = false;
+    eyes.setEmotion(INNOCENT); // Subtly sway eyes while listening
+    eyes.isListening = true;
+}
+
+// --- Vibration motor ---
+bool isVibrationEnabled = true;
+volatile bool isMotorOn = false; // The microphone hears it
+
+static void setMotor(int power) { // 0-255
+    if (!isVibrationEnabled) power = 0;
+    isMotorOn = power > 0;
+    analogWrite(VIBE_PIN, power);
 }
 
 // Ends any temporary face
@@ -206,6 +260,24 @@ static void restoreFace() {
 }
 
 // ================= ACTIONS FOR THE SETTINGS PAGES (RobotControl.h) =================
+
+void setVolume(int percent) {
+    preferences.putUInt("vol", percent);
+    GroqClient::playTestBeep();
+}
+
+int getVolume() {
+    return preferences.getUInt("vol", 100);
+}
+
+void setVibration(bool enabled) {
+    isVibrationEnabled = enabled;
+    preferences.putBool("vibe", enabled);
+}
+
+bool isVibrationOn() {
+    return isVibrationEnabled;
+}
 
 void setClockMode(bool enabled) {
     eyes.baseEmotion = enabled ? CLOCK_MODE : NEUTRAL;
@@ -242,13 +314,29 @@ int timerMinutesLeft() {
     return (timerDurationMs - elapsed + 59999) / 60000;
 }
 
-void setAlarm(int minuteOfDay) {
+void setAlarm(int minuteOfDay, AlarmRepeat repeat) {
     alarmMinute = minuteOfDay;
+    alarmRepeat = repeat;
     preferences.putInt("alarm", alarmMinute);
+    preferences.putUChar("alarm_rep", (uint8_t)alarmRepeat);
 }
 
 int getAlarm() {
     return alarmMinute;
+}
+
+AlarmRepeat getAlarmRepeat() {
+    return alarmRepeat;
+}
+
+int snoozeMinutesLeft() {
+    unsigned long elapsed = millis() - snoozeStartMs;
+    if (!isSnoozing || elapsed >= SNOOZE_MS) return 0;
+    return (SNOOZE_MS - elapsed + 59999) / 60000;
+}
+
+void stopSnooze() {
+    isSnoozing = false;
 }
 
 bool isClockSet() {
@@ -260,6 +348,7 @@ static void startRinging(const char* text) {
     isRinging = true;
     ringStart = millis();
     eyes.ringText = text;
+    chatUI.showRingButtons(text == nullptr); // Only the alarm can snooze
     GroqClient::startRinging();
 }
 
@@ -267,7 +356,14 @@ static void stopRinging() {
     isRinging = false;
     lastInteractionTime = millis();
     GroqClient::stopRinging();
+    chatUI.hideRingButtons();
     restoreFace();
+}
+
+static void snoozeAlarm() {
+    stopRinging();
+    isSnoozing = true;
+    snoozeStartMs = millis();
 }
 
 bool startCitySearch(const String& query) {
@@ -318,9 +414,17 @@ void saveApiKey(const String& key) {
     Serial.println("Groq API key saved");
 }
 
+bool hasApiKey() {
+    return preferences.getString("groq_key", "").length() > 0;
+}
+
+void restartRobot() {
+    ESP.restart();
+}
+
 void factoryReset() {
     Serial.println("FACTORY RESET: erasing all settings...");
-    analogWrite(VIBE_PIN, 0);
+    setMotor(0);
     display.fillScreen(TFT_BLACK);
     display.setTextDatum(middle_center);
     display.setTextSize(2);
@@ -357,16 +461,43 @@ void i2sReadTask(void *pvParameters) {
                 if (is_recording_llm && llm_record_buffer != nullptr) {
                     if (llm_record_index < MAX_RECORDING_SAMPLES) {
                         llm_record_buffer[llm_record_index++] = sample16;
-                    } else {
-                        // Hard cap at 10 seconds reached. In this order, so isChatBusy() stays true
+                    } else if (!isProbing) {
+                        // The buffer is full. In this order, so isChatBusy() stays true
                         llm_process_pending = true;
                         is_recording_llm = false;
                     }
                 }
             }
             multiNetFeed(samples, samples_read);
+            speechDetector.feed(samples, samples_read, !is_recording_llm && !keywordsPaused() && !isRinging && !isMotorOn);
         }
     }
+}
+
+// While the sensor is held the robot records, so "go to sleep" and "guard my desk" arrive as text.
+// Returns the keyword flag for a sentence that is nothing but such a command, otherwise nullptr
+static volatile bool* findSpokenCommand(const String& text) {
+    static const char* const FILLERS[] = {"hey", "two", "point", "one", "2", "1", "please", "now"};
+    String words = "", word = "";
+    for (size_t i = 0; i <= text.length(); i++) {
+        char c = i < text.length() ? text[i] : ' ';
+        if (isAlphaNumeric(c)) {
+            word += (char)tolower(c);
+            continue;
+        }
+        bool isFiller = word.length() == 0;
+        for (const char* filler : FILLERS) if (word == filler) isFiller = true;
+        if (!isFiller) words += word + " ";
+        word = "";
+    }
+    if (words == "go to sleep ") return &keyword_cmd_sleep;
+    if (words == "guard my desk ") return &keyword_cmd_guard;
+    return nullptr;
+}
+
+static bool hasWords(const String& text) {
+    for (size_t i = 0; i < text.length(); i++) if (isAlphaNumeric(text[i])) return true;
+    return false;
 }
 
 // --- LLM Background Task ---
@@ -385,6 +516,7 @@ void llmTask(void *pvParameters) {
             llm_busy = true;
             llm_process_pending = false;
             unsigned long lingerMs = 3000;
+            volatile bool* command = nullptr;
             
             if (llm_record_index > 0) {
                 Serial.printf("🧠 llmTask: Processing %u samples...\n", llm_record_index);
@@ -393,10 +525,14 @@ void llmTask(void *pvParameters) {
                 if (apiKey.length() == 0) {
                     Serial.println("🧠 llmTask: Aborting. No API Key set!");
                     eyes.setEmotion(SAD);
-                    chatUI.addMessage("Please add your AI key in Settings.", false);
+                    chatUI.addMessage("Please add your AI key. It is in the menu.", false);
                     lingerMs = 5000; // Not spoken, so leave time to read it
                     // FIX: Do not 'continue' here, otherwise it skips vTaskDelay!
                     // Instead, just skip the rest of the processing for this block.
+                } else if (WiFi.status() != WL_CONNECTED) {
+                    eyes.setEmotion(SAD);
+                    chatUI.addMessage("I need Wi-Fi to answer, and I am not connected.", false);
+                    lingerMs = 5000;
                 } else {
 
                 // Change UI to "Thinking" state
@@ -406,8 +542,13 @@ void llmTask(void *pvParameters) {
                 String transcribedText = GroqClient::transcribeAudio(llm_record_buffer, llm_record_index);
                 eyes.isThinking = false;
                 
-                if (transcribedText.length() > 0) {
-                    if (transcribedText == "[RATE_LIMITED]") {
+                if (hasWords(transcribedText)) {
+                    if (transcribedText == "[API_ERROR]") {
+                        String errMsg = "Something went wrong on my end. Sorry!";
+                        eyes.setEmotion(SAD);
+                        chatUI.addMessage(errMsg, false);
+                        GroqClient::playTTS(errMsg);
+                    } else if (transcribedText == "[RATE_LIMITED]") {
                         String errMsg = "Oops! I am a bit too popular right now. Give me a moment!";
                         Serial.println("[llmTask] STT rate limited.");
                         eyes.setEmotion(SAD);
@@ -418,6 +559,8 @@ void llmTask(void *pvParameters) {
                         Serial.println("Robot answers: " + errMsg);
                         chatUI.addMessage(errMsg, false);
                         GroqClient::playTTS(errMsg);
+                    } else if ((command = findSpokenCommand(transcribedText)) != nullptr) {
+                        chatUI.addMessage(transcribedText, true);
                     } else {
                         Serial.println("You said: " + transcribedText);
                         chatUI.addMessage(transcribedText, true);
@@ -478,8 +621,12 @@ void llmTask(void *pvParameters) {
                     }
                 } else {
                     Serial.println("🧠 llmTask: Transcribed text was empty (likely silence).");
-                    chatUI.addMessage("I could not hear anything.", false);
-                    lingerMs = 5000;
+                    if (hasWakeWord) {
+                        chatUI.addMessage("I could not hear anything.", false);
+                        lingerMs = 5000;
+                    } else {
+                        lingerMs = 0; // The sensor was only held, and some noise sounded like speech
+                    }
                 }
                 } // End of apiKey else block
             } else {
@@ -489,6 +636,7 @@ void llmTask(void *pvParameters) {
             chatLingerMs = lingerMs; // loop() restores the face after this
             chatDoneMs = millis();
             llm_busy = false;
+            if (command != nullptr) *command = true; // loop() ends the chat and does it
         }
         vTaskDelay(pdMS_TO_TICKS(100));
     }
@@ -669,19 +817,9 @@ void setup() {
   if (psramFound()) {
       llm_record_buffer = (int16_t*)ps_malloc(MAX_RECORDING_SAMPLES * sizeof(int16_t));
       if (llm_record_buffer) {
-          Serial.printf("✅ LLM Record Buffer allocated in PSRAM at %p (320KB)\n", (void*)llm_record_buffer);
+          Serial.printf("✅ LLM Record Buffer allocated in PSRAM at %p (480KB)\n", (void*)llm_record_buffer);
       } else {
-          Serial.println("❌ ERR: ps_malloc failed for LLM buffer!");
-      }
-  }
-  
-  if (!llm_record_buffer) {
-      // Fallback: smaller buffer in internal RAM (5s @ 16kHz)
-      llm_record_buffer = (int16_t*)malloc(80000 * sizeof(int16_t));
-      if (llm_record_buffer) {
-          Serial.println("⚠️ LLM buffer in internal RAM (5s max)");
-      } else {
-          Serial.println("❌ ERR: All LLM buffer allocations failed! LLM disabled.");
+          Serial.println("❌ ERR: ps_malloc failed for LLM buffer! LLM disabled.");
       }
   }
 
@@ -693,6 +831,8 @@ void setup() {
   weatherLatitude = preferences.getFloat("city_lat", 0);
   weatherLongitude = preferences.getFloat("city_lon", 0);
   alarmMinute = preferences.getInt("alarm", -1);
+  alarmRepeat = (AlarmRepeat)preferences.getUChar("alarm_rep", (uint8_t)AlarmRepeat::ONCE);
+  isVibrationEnabled = preferences.getBool("vibe", true);
   weatherTimezoneOffset = preferences.getLong("tz_offset", 19800);
   if (preferences.isKey("tz_offset")) {
       weatherTimezoneReady = true;
@@ -708,7 +848,7 @@ void setup() {
 
   pinMode(TOUCH_PIN, INPUT);
   pinMode(VIBE_PIN, OUTPUT);
-  analogWrite(VIBE_PIN, 0);
+  setMotor(0);
 
   display.init();
   display.setRotation(0); // ILI9341 portrait (240x320), mounted right-side up
@@ -725,8 +865,6 @@ void setup() {
   eyes.init();
   chatUI.init(&display);
   clockUI.init(&display);
-  dashboardUI.init(&display);
-  dashboardUI.setVolume(preferences.getUInt("vol", 100)); // Load saved volume, default max
   pageSprite.setPsram(true);
   pageSprite.createSprite(240, 320);
   settingsUI.init(&pageSprite);
@@ -734,7 +872,7 @@ void setup() {
   citySetupUI.init(&pageSprite);
   apiKeyUI.init(&pageSprite);
   if (savedSsid == "") {
-      chatUI.addMessage("No Wi-Fi yet. Swipe left from the right edge and tap Wi-Fi.", false);
+      chatUI.addMessage("No Wi-Fi yet. Tap the menu button next to my eyes, then Wi-Fi.", false);
   }
   eyes.enableStatusBar = preferences.getBool("sb_en", false);
   eyes.sbShowWifi      = preferences.getBool("sb_wifi", false);
@@ -785,7 +923,8 @@ void setup() {
   if (!multiNetStart()) {
       chatUI.addMessage("My voice model is missing, so I cannot hear keywords.", false);
   }
-  xTaskCreatePinnedToCore(i2sReadTask, "I2SRead", 4096, NULL, 5, &i2sTaskHandle, 0);
+  if (!speechDetector.init()) Serial.println("❌ ERR: No memory for the speech detector!");
+  xTaskCreatePinnedToCore(i2sReadTask, "I2SRead", 6144, NULL, 5, &i2sTaskHandle, 0);
   
   // Start Weather Task
   xTaskCreatePinnedToCore(weatherTask, "WeatherTask", 8192, NULL, 1, &weatherTaskHandle, 1);
@@ -849,17 +988,25 @@ void loop() {
       }
       eyes.clockHour  = displayTime.tm_hour;
 
-      // Ring once when the displayed clock reaches the alarm time
+      // Ring when the displayed clock reaches the alarm time
       static int lastMinute = -1;
       int minute = displayTime.tm_hour * 60 + displayTime.tm_min;
       if (minute != lastMinute) {
           lastMinute = minute;
-          if (minute == alarmMinute) {
+          bool isWeekday = displayTime.tm_wday >= 1 && displayTime.tm_wday <= 5;
+          if (minute == alarmMinute && (alarmRepeat != AlarmRepeat::WEEKDAYS || isWeekday)) {
               Serial.println("ALARM TRIGGERED!");
-              setAlarm(-1);
+              if (alarmRepeat == AlarmRepeat::ONCE) setAlarm(-1, alarmRepeat);
+              stopSnooze();
               startRinging(nullptr);
           }
       }
+  }
+
+  if (isSnoozing && millis() - snoozeStartMs >= SNOOZE_MS) {
+      Serial.println("SNOOZE FINISHED!");
+      stopSnooze();
+      startRinging(nullptr);
   }
 
   // Check Timer
@@ -935,10 +1082,6 @@ void loop() {
   // 800ms debounce window to survive TTP223 recalibration dropout
   bool isTouched = (millis() - lastTouchMs < 800);
   
-  // Update the LLM arm flag: armed = user is currently holding the sensor
-  llm_armed = isTouched;
-  if (!isTouched) llm_armed = false;
-  
   static bool wasTouched = false;
   static bool wasRawTouchedForTap = false;
   static unsigned long lastTapTime = 0;
@@ -967,10 +1110,28 @@ void loop() {
       restoreFace();
   }
   if (chatActive) lastInteractionTime = millis();
-  eyes.isListening = is_recording_llm;
+  eyes.isListening = is_recording_llm && !isProbing;
 
   Emotion curEmotion = eyes.getEmotion();
   bool isSleeping = (curEmotion == SLEEPY || curEmotion == ASLEEP);
+
+  if (sensorPressed && !isChatBusy() && !guardMode && !isRinging && activePage == nullptr && llm_record_buffer != nullptr) {
+      emotionBeforeChat = curEmotion;
+      probeStartMs = millis();
+      isProbing = true;
+      startRecording(isSleeping ? WAKE_BUZZ_MS : PRESS_NOISE_MS);
+  }
+  if (isProbing) {
+      unsigned long heldMs = millis() - probeStartMs;
+      if (millis() - lastTouchMs > TAP_RELEASE_MS || strongPhysical || guardMode || isRinging || activePage != nullptr) {
+          dropRecording(); // Only a tap, or something else is going on
+      } else if (speechDetector.hasSpeech() && heldMs >= MIN_HOLD_MS) {
+          Serial.printf("🎙️ LLM Recording: speech heard %lu ms after the touch\n", heldMs);
+          beginChat();
+      } else if (heldMs > PROBE_MS && !speechDetector.isSpeechStarting()) {
+          dropRecording(); // Petting
+      }
+  }
   
   if (!isTouched && wasTouched) {
       if (innocentOverride) innocentReleaseTime = millis();
@@ -988,36 +1149,38 @@ void loop() {
 
   if (keyword_wake_word || keyword_cmd_sleep || keyword_cmd_guard || keyword_loud_noise) {
       lastInteractionTime = millis();
+      bool isQuestion = is_recording_llm && !isProbing; // It may contain a command as part of a longer sentence
       
       if (keyword_cmd_sleep) {
-          if (!guardMode) { // Ignore sleep command if guarding
+          if (!guardMode && !isQuestion) { // Ignore sleep command if guarding
               // Trick the idle timer into thinking 120 seconds have passed so it plays SLEEPY naturally then falls ASLEEP 5 seconds later
               lastInteractionTime = millis() - 120001;
               hasEmotionOverride = false; 
           }
       } else if (keyword_cmd_guard) {
-          eyes.setEmotion(GUARDING);
-          guardMode = true;
-          hasEmotionOverride = false; // Persistent state, no timeout
+          if (!isQuestion) {
+              eyes.setEmotion(GUARDING);
+              guardMode = true;
+              hasEmotionOverride = false; // Persistent state, no timeout
+          }
       } else if (keyword_wake_word) {
           guardMode = false; // Only wake_word drops guard mode
           
           // Arm check: user must be holding (or recently held within 3s) the touch sensor
-          bool touchedForLlm = llm_armed || (millis() - lastTouchMs < 3000);
-          Serial.printf("[DBG] wake_word fired. llm_armed=%d lastTouchMs=%lu delta=%lu buffer=%p recording=%d\n",
-              (int)llm_armed, lastTouchMs, millis() - lastTouchMs,
-              (void*)llm_record_buffer, (int)is_recording_llm);
+          bool touchedForLlm = millis() - lastTouchMs < 3000;
+          Serial.printf("[DBG] wake_word fired. lastTouchMs=%lu delta=%lu recording=%d probing=%d\n",
+              lastTouchMs, millis() - lastTouchMs, (int)is_recording_llm, (int)isProbing);
           
-          if (touchedForLlm && !isChatBusy() && llm_record_buffer != nullptr) {
-              chatActive = true;
-              emotionBeforeChat  = curEmotion;
-              hasEmotionOverride = false;
-              innocentOverride   = false;
-              wakeupFromTouch    = false;
-              eyes.setEmotion(INNOCENT); // Subtly sway eyes while listening
-              eyes.isListening = true;
-              llm_record_index = 0; // reset
-              is_recording_llm = true;
+          if (is_recording_llm) {
+              // Already recording because the sensor is held. The question comes after the wake word
+              if (isProbing) beginChat();
+              hasWakeWord = true;
+              speechDetector.start(0);
+          } else if (touchedForLlm && !isChatBusy() && llm_record_buffer != nullptr) {
+              emotionBeforeChat = curEmotion;
+              startRecording(0);
+              hasWakeWord = true;
+              beginChat();
               Serial.println("🎙️ LLM Recording Started...");
           } else if (!touchedForLlm) {
               Serial.println("[DBG] Wake word fired but sensor NOT held — normal wake animation");
@@ -1108,10 +1271,21 @@ void loop() {
       lastInteractionTime = millis();
   }
 
-  if (!isTouched && is_recording_llm) {
-      Serial.printf("🛑 LLM Recording Stopped (Touch Released) - Captured %u samples\n", llm_record_index);
-      is_recording_llm = false;
-      llm_process_pending = true;
+  if (is_recording_llm && !isProbing) {
+      if (rawTouched) wasHeldToRecord = true;
+      const char* reason = nullptr;
+      if (wasHeldToRecord && !isTouched) {
+          reason = "sensor released";
+      } else if (speechDetector.hasSpeech()) {
+          if (speechDetector.silenceMs() > END_SILENCE_MS) reason = "end of speech";
+      } else if (!wasHeldToRecord && speechDetector.silenceMs() > NO_QUESTION_MS) {
+          reason = "nothing said";
+      }
+      if (reason != nullptr) {
+          Serial.printf("🛑 LLM Recording Stopped (%s) - Captured %u samples\n", reason, llm_record_index);
+          llm_process_pending = true; // In this order, so isChatBusy() stays true
+          is_recording_llm = false;
+      }
   }
   
   wasTouched = isTouched;
@@ -1162,54 +1336,46 @@ void loop() {
 
   curEmotion = eyes.getEmotion();
 
-  // The motor would drown out the voice while the robot listens, and distract while it thinks
-  bool isMotorMuted = !isRinging && (is_recording_llm || llm_process_pending || eyes.isThinking || eyes.isWaiting);
+  // The motor would drown out the voice while the robot listens, and distract while it thinks.
+  // Only the short buzz when a touch wakes the robot is allowed, because the speech detector ignores that moment
+  bool isWakeBuzz = isProbing && wakeupFromTouch;
+  bool isMotorMuted = !isRinging && !isWakeBuzz && (is_recording_llm || llm_process_pending || eyes.isThinking || eyes.isWaiting);
 
   if (isMotorMuted) {
-      analogWrite(VIBE_PIN, 0);
+      setMotor(0);
   } else if (isTouched && curEmotion == HAPPY) {
       int purr = 195 + (int)(sin(millis() / 30.0) * 60);
-      analogWrite(VIBE_PIN, purr);
+      setMotor(purr);
   } else if (curEmotion == INNOCENT) {
       unsigned long t = millis() % 1200;
-      if      (t < 100) analogWrite(VIBE_PIN, 120);
-      else if (t < 200) analogWrite(VIBE_PIN, 0);
-      else if (t < 300) analogWrite(VIBE_PIN, 90);
-      else              analogWrite(VIBE_PIN, 0);
+      if      (t < 100) setMotor(120);
+      else if (t < 200) setMotor(0);
+      else if (t < 300) setMotor(90);
+      else              setMotor(0);
   } else if (wakeupFromTouch) {
       unsigned long dt = millis() - wakeupTouchTime;
-      if      (dt < 80)  analogWrite(VIBE_PIN, 255);
-      else if (dt < 160) analogWrite(VIBE_PIN, 0);
-      else if (dt < 250) analogWrite(VIBE_PIN, 210);
-      else               analogWrite(VIBE_PIN, 0);
+      if      (dt < 80)  setMotor(255);
+      else if (dt < 160) setMotor(0);
+      else if (dt < 250) setMotor(210);
+      else               setMotor(0);
   } else if (curEmotion == ANGRY && hasEmotionOverride) {
       unsigned long dt = millis() - emotionOverrideTimer;
-      if      (dt < 130) analogWrite(VIBE_PIN, 240);
-      else if (dt < 230) analogWrite(VIBE_PIN, 0);
-      else if (dt < 360) analogWrite(VIBE_PIN, 210);
-      else               analogWrite(VIBE_PIN, 0);
+      if      (dt < 130) setMotor(240);
+      else if (dt < 230) setMotor(0);
+      else if (dt < 360) setMotor(210);
+      else               setMotor(0);
   } else if (curEmotion == DIZZY && hasEmotionOverride) {
       unsigned long t = millis();
       int wave = 120 + (int)(abs(sin(t / 70.0)) * 110);
-      analogWrite(VIBE_PIN, ((t / 110) % 3 == 0) ? wave : 0);
-  } else if (curEmotion == SLEEPY) {
-      unsigned long sp = millis() % 2000;
-      if      (sp < 150) analogWrite(VIBE_PIN, (int)(sp / 150.0f * 90));
-      else if (sp < 300) analogWrite(VIBE_PIN, (int)((300 - sp) / 150.0f * 90));
-      else               analogWrite(VIBE_PIN, 0);
-  } else if (curEmotion == ASLEEP) {
-      unsigned long sp = millis() % 3500;
-      if      (sp < 200) analogWrite(VIBE_PIN, (int)(sp / 200.0f * 65));
-      else if (sp < 300) analogWrite(VIBE_PIN, (int)((300 - sp) / 150.0f * 90));
-      else               analogWrite(VIBE_PIN, 0);
+      setMotor(((t / 110) % 3 == 0) ? wave : 0);
   } else if (curEmotion == ALARM_RINGING) {
       unsigned long t = millis() % 1000;
-      if      (t < 200) analogWrite(VIBE_PIN, 255);
-      else if (t < 300) analogWrite(VIBE_PIN, 0);
-      else if (t < 500) analogWrite(VIBE_PIN, 255);
-      else              analogWrite(VIBE_PIN, 0);
+      if      (t < 200) setMotor(255);
+      else if (t < 300) setMotor(0);
+      else if (t < 500) setMotor(255);
+      else              setMotor(0);
   } else {
-      analogWrite(VIBE_PIN, 0);
+      setMotor(0);
   }
 
   // ================= GLOBAL TOUCH HANDLING =================
@@ -1230,7 +1396,8 @@ void loop() {
   static bool isDismissingRing = false;
   static unsigned long dismissTouchMs = 0;
   if (isRinging && isScreenTouched && !wasScreenTouched) {
-      stopRinging();
+      if (chatUI.isSnoozeButton(ty)) snoozeAlarm();
+      else stopRinging();
       isDismissingRing = true;
   }
   if (isDismissingRing) {
@@ -1242,10 +1409,29 @@ void loop() {
       }
   }
 
-  // Swipe Activation Logic (Left to Right = Dashboard, Right to Left = Settings)
+  // The menu opens with its button, or with a swipe from the left or right edge
+  static bool isMenuPressed = false;
+  static int16_t menuPressX = 0, menuPressY = 0;
+  static unsigned long menuTouchMs = 0;
+  if (activePage != nullptr || isRinging) {
+      isMenuPressed = false;
+  } else if (isScreenTouched) {
+      if (!wasScreenTouched && millis() - menuTouchMs > 40) { // The panel drops out briefly mid-press
+          isMenuPressed = (tx >= 192 && ty >= 84 && ty < 146); // Larger than the button, to make it easy to hit
+          menuPressX = tx;
+          menuPressY = ty;
+      } else if (abs(tx - menuPressX) > 15 || abs(ty - menuPressY) > 15) {
+          isMenuPressed = false;
+      }
+      menuTouchMs = millis();
+  } else if (isMenuPressed && millis() - menuTouchMs > 40) {
+      isMenuPressed = false;
+      openPage(&settingsUI, false);
+  }
+
   static int16_t swipeStartX = -1;
-  if (activePage != nullptr && activePage != &settingsUI) {
-      swipeStartX = -1; // The keyboard reaches both edges, so no edge swipes here
+  if (activePage != nullptr) {
+      swipeStartX = -1; // The pages have their own swipes, and the keyboard reaches both edges
   } else if (isScreenTouched && !wasScreenTouched) {
       if (tx < 30 || tx > 210) {
           swipeStartX = tx;
@@ -1253,13 +1439,7 @@ void loop() {
           swipeStartX = -1;
       }
   } else if (isScreenTouched && swipeStartX != -1) {
-      if (swipeStartX < 30 && (tx - swipeStartX > 60)) {
-          isDashboardActive = true;
-          activePage = nullptr;
-          dashboardUI.reset(isScreenTouched, tx, ty);
-          swipeStartX = -1;
-      } else if (swipeStartX > 210 && (swipeStartX - tx > 60)) {
-          isDashboardActive = false;
+      if ((swipeStartX < 30 && tx - swipeStartX > 60) || (swipeStartX > 210 && swipeStartX - tx > 60)) {
           openPage(&settingsUI, isScreenTouched);
           swipeStartX = -1;
       }
@@ -1269,14 +1449,12 @@ void loop() {
 
   // The bell covers an open page. The page stays as it was and comes back afterwards
   static bool wasRinging = false;
-  if (isRinging != wasRinging && (activePage != nullptr || isDashboardActive)) {
+  if (isRinging != wasRinging && activePage != nullptr) {
       if (isRinging) {
           display.fillScreen(TFT_BLACK);
           chatUI.forceRedraw();
-      } else if (activePage != nullptr) {
-          activePage->forceRedraw();
       } else {
-          dashboardUI.forceRedraw();
+          activePage->forceRedraw();
       }
   }
   wasRinging = isRinging;
@@ -1312,26 +1490,6 @@ void loop() {
                   openPage(&settingsUI, isScreenTouched);
               }
               break;
-      }
-  } else if (isDashboardActive && !isRinging) {
-      // Update external state
-      dashboardUI.setWifiStatus(WiFi.status() == WL_CONNECTED, savedSsid);
-      dashboardUI.setApiStatus(preferences.getString("groq_key", "").length() > 0);
-      
-      // Update and Draw Dashboard
-      dashboardUI.update(isScreenTouched, tx, ty);
-      
-      if (dashboardUI.takeVolumeChange()) {
-          preferences.putUInt("vol", dashboardUI.getVolume());
-          GroqClient::playTestBeep();
-      }
-      
-      dashboardUI.draw();
-      
-      if (dashboardUI.wantsToClose()) {
-          isDashboardActive = false;
-          display.fillScreen(TFT_BLACK);
-          chatUI.forceRedraw();
       }
   } else {
       eyes.update();

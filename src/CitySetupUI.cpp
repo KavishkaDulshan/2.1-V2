@@ -24,7 +24,7 @@ void CitySetupUI::enterCity() {
     setState(State::ENTER);
     Field field;
     field.text = &_query;
-    field.title = "CITY";
+    field.title = "City";
     field.submitLabel = "Search";
     field.minLength = 2;
     field.maxLength = 40;
@@ -52,7 +52,10 @@ void CitySetupUI::onUpdate() {
     switch (citySearchState()) {
         case SearchState::DONE:
             if (cityResults().empty()) showMessage(State::FAILED, "No city found for", _query);
-            else setState(State::RESULTS);
+            else {
+                _firstResult = 0;
+                setState(State::RESULTS);
+            }
             break;
         case SearchState::FAILED:
             showMessage(State::FAILED, "Search failed", "Try again");
@@ -68,42 +71,53 @@ void CitySetupUI::onBack() {
 }
 
 void CitySetupUI::onPageTap(int16_t x, int16_t y) {
+    bool hasMore = _state == State::RESULTS && cityResults().size() > ROWS_PER_PAGE;
     if (y >= BUTTON_Y) {
-        if (_state != State::SEARCHING) onBack();
+        if (hasMore && x >= 162) {
+            _firstResult = _firstResult == 0 ? ROWS_PER_PAGE : 0;
+            _needsRedraw = true;
+        } else if (_state != State::SEARCHING) {
+            onBack();
+        }
         return;
     }
     if (_state != State::RESULTS) return;
 
     int row = rowAt(y);
-    if (row == -1 || row >= (int)cityResults().size()) return;
-    const City& city = cityResults()[row];
+    if (row == -1 || _firstResult + row >= (int)cityResults().size()) return;
+    const City& city = cityResults()[_firstResult + row];
     setWeatherCity(city);
     showMessage(State::SAVED, "Weather and clock set to", city.name);
 }
 
 void CitySetupUI::onPageDraw() {
-    drawHeader("WEATHER");
+    drawHeader("Weather");
 
     switch (_state) {
         case State::SEARCHING:
             drawMessage("Searching for", _query);
             break;
         case State::RESULTS:
-            for (int row = 0; row < ROWS_PER_PAGE && row < (int)cityResults().size(); row++) {
-                const City& city = cityResults()[row];
+            for (int row = 0; row < ROWS_PER_PAGE && _firstResult + row < (int)cityResults().size(); row++) {
+                const City& city = cityResults()[_firstResult + row];
                 String label = city.name + ", ";
                 if (city.state.length() > 0) label += city.state + ", ";
-                drawRow(row, label + city.country, 200, COLOR_TILE);
+                drawRow(row, label + city.country, 204, COLOR_TILE);
             }
-            drawButton(10, BUTTON_Y, 220, BUTTON_H, "Search again", COLOR_TILE);
+            if (cityResults().size() > ROWS_PER_PAGE) {
+                drawButton(6, BUTTON_Y, 150, BUTTON_H, "Search again", COLOR_TILE);
+                drawButton(162, BUTTON_Y, 72, BUTTON_H, "More", COLOR_TILE);
+            } else {
+                drawButton(6, BUTTON_Y, 228, BUTTON_H, "Search again", COLOR_TILE);
+            }
             break;
         case State::FAILED:
             drawMessage(_message1, _message2);
-            drawButton(10, BUTTON_Y, 220, BUTTON_H, "Try again", COLOR_ACCENT);
+            drawButton(6, BUTTON_Y, 228, BUTTON_H, "Try again", COLOR_ACCENT);
             break;
         case State::SAVED:
             drawMessage(_message1, _message2);
-            drawButton(10, BUTTON_Y, 220, BUTTON_H, "Done", COLOR_ACCENT);
+            drawButton(6, BUTTON_Y, 228, BUTTON_H, "Done", COLOR_ACCENT);
             break;
         default:
             break;

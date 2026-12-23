@@ -2,8 +2,8 @@
 #include <math.h>
 #include "WarningAnimation.h"
 #include "Animations.h"
+#include "TouchPage.h" // Fonts
 #include <WiFi.h>
-#include <vector>
 
 static void drawRealStar(LGFX_Sprite *spr, int x, int y, int radius, uint16_t color) {
   int innerRadius = radius / 2;
@@ -34,12 +34,10 @@ void RobotEyes::init()
   firework.active = false;
 }
 
-uint16_t RobotEyes::getEmotionColor(Emotion e)
+void drawMenuButton(LGFX_Sprite *spr)
 {
-  if (isListening || isThinking || isWaiting) {
-      return 0x4208; // Dark Gray (rgb 64, 64, 64) to highlight the foreground animation
-  }
-  return 0xFFFF; // TFT_WHITE
+  spr->fillRoundRect(206, 97, 32, 25, 6, 0x2965);
+  for (int i = 0; i < 3; i++) spr->fillRect(213, 102 + i * 6, 18, 3, TFT_WHITE);
 }
 
 void RobotEyes::setEmotion(Emotion e)
@@ -924,12 +922,6 @@ void RobotEyes::draw(LGFX_Sprite *spr)
        spr->drawLine(bellX + 22, bellY - 12, bellX + 33, bellY - 18, TFT_WHITE);
     }
     
-    // Draw the time text nicely below the bell
-    spr->setTextFont(2);
-    spr->setTextSize(1);
-    spr->setTextDatum(textdatum_t::top_center);
-    spr->setTextColor(TFT_WHITE, TFT_BLACK);
-    if (ringText == nullptr) spr->drawString(timeString, 120, 39);
   } else if (currentEmotion == CLOCK_MODE) {
     return; // Rendered by ClockUI full-screen
   }
@@ -1246,11 +1238,13 @@ void RobotEyes::draw(LGFX_Sprite *spr)
       const uint8_t (*frameData)[288] = nullptr;
       int maxFrames = 1;
       uint16_t animColor = TFT_WHITE; // Default
+      const char* word = "Thinking";
 
       if (isListening) {
           frameData = anim_sound;
           maxFrames = anim_sound_frames;
           animColor = 0x07E0; // Green
+          word = "Listening";
       } else if (isThinking) {
           frameData = anim_typing;
           maxFrames = anim_typing_frames;
@@ -1269,6 +1263,13 @@ void RobotEyes::draw(LGFX_Sprite *spr)
           int animY = 64 - 24;
           spr->drawBitmap(animX, animY, frameData[currentFrame], 48, 48, animColor);
       }
+
+      spr->setFont(FONT_BOLD);
+      spr->setTextSize(1);
+      spr->setTextDatum(textdatum_t::middle_center);
+      spr->setTextColor(TFT_WHITE);
+      spr->fillRect(120 - 48, 104, 96, 19, TFT_BLACK);
+      spr->drawString(word, 120, 113);
   }
 
   // Draw full status bar on top for sleeping animations
@@ -1277,12 +1278,12 @@ void RobotEyes::draw(LGFX_Sprite *spr)
   }
 
   // What is ringing, below the eyes because there is no room for words between them
-  if (currentEmotion == ALARM_RINGING && ringText != nullptr) {
-    spr->setTextFont(2);
+  if (currentEmotion == ALARM_RINGING) {
+    spr->setFont(FONT_BOLD);
     spr->setTextSize(1);
-    spr->setTextDatum(textdatum_t::bottom_center);
-    spr->setTextColor(TFT_WHITE, TFT_BLACK);
-    spr->drawString(ringText, 120, 127);
+    spr->setTextDatum(textdatum_t::middle_center);
+    spr->setTextColor(TFT_WHITE);
+    spr->drawString(ringText != nullptr ? String(ringText) : timeString, 120, 118);
   }
 
   // --- DRAW TIMER PROGRESS ---
@@ -1292,100 +1293,13 @@ void RobotEyes::draw(LGFX_Sprite *spr)
     spr->fillRect(0, 124, barWidth, 4, TFT_GREEN);
   }
 
-  // --- DRAW LLM SPEECH BUBBLE ---
-  if (millis() < speechBubbleTimer) {
-      int margin = 10;
-      int bW = 160 - (margin * 2);
-      int bH = 60;
-      int bX = margin;
-      int bY = 128 - bH - margin; // Bottom of the screen
-
-      // Bubble Background
-      spr->fillRoundRect(bX, bY, bW, bH, 8, 0x2104); // Dark greyish-blue
-      spr->drawRoundRect(bX, bY, bW, bH, 8, 0x52AA); // Lighter border
-      
-      // Little chat bubble tail
-      spr->fillTriangle(bX + 20, bY, bX + 26, bY - 6, bX + 32, bY, 0x2104);
-      spr->drawLine(bX + 20, bY, bX + 26, bY - 6, 0x52AA);
-      spr->drawLine(bX + 26, bY - 6, bX + 32, bY, 0x52AA);
-
-      // Draw Text
-      spr->setTextFont(1);
-      spr->setTextSize(1);
-      spr->setTextColor(TFT_WHITE);
-      spr->setTextDatum(textdatum_t::top_left);
-      
-      int cursorX = bX + 6;
-      int cursorY = 0; // Relative to the scrolling context
-      int maxTextWidth = bW - 12;
-      int lineHeight = 12;
-      
-      // 1. Measure text and build lines array
-      String word = "";
-      std::vector<String> lines;
-      String currentLine = "";
-      for (size_t i = 0; i <= speechBubbleText.length(); i++) {
-          char c = (i < speechBubbleText.length()) ? speechBubbleText[i] : ' ';
-          if (c == ' ' || i == speechBubbleText.length()) {
-              String testLine = currentLine + (currentLine.length() > 0 ? " " : "") + word;
-              if (spr->textWidth(testLine) > maxTextWidth) {
-                  lines.push_back(currentLine);
-                  currentLine = word;
-              } else {
-                  currentLine = testLine;
-              }
-              word = "";
-          } else {
-              word += c;
-          }
-      }
-      if (currentLine.length() > 0) lines.push_back(currentLine);
-      
-      int totalTextHeight = lines.size() * lineHeight;
-      int visibleHeight = bH - 12;
-      
-      // 2. Calculate scroll offset
-      int scrollOffset = 0;
-      if (totalTextHeight > visibleHeight) {
-          unsigned long elapsed = millis() - speechBubbleStartTime;
-          if (elapsed > 3000) {
-              scrollOffset = (elapsed - 3000) / 30; // 1 pixel every 30ms
-              int maxScroll = totalTextHeight - visibleHeight + 4; // slight bottom padding
-              if (scrollOffset > maxScroll) {
-                  scrollOffset = maxScroll;
-                  // Keep the bubble open slightly longer if we just finished scrolling
-                  if (speechBubbleTimer < millis() + 3000) {
-                      speechBubbleTimer = millis() + 3000;
-                  }
-              }
-          }
-      }
-      
-      // 3. Draw text with clipping
-      spr->setClipRect(bX + 6, bY + 6, maxTextWidth, visibleHeight);
-      
-      for (size_t i = 0; i < lines.size(); i++) {
-          int drawY = bY + 6 + (i * lineHeight) - scrollOffset;
-          // Only draw if within visible area to save performance
-          if (drawY > bY - lineHeight && drawY < bY + bH) {
-              spr->drawString(lines[i], bX + 6, drawY);
-          }
-      }
-      
-      spr->clearClipRect();
-  }
-}
-
-void RobotEyes::showSpeechBubble(String text) {
-    speechBubbleText = text;
-    speechBubbleStartTime = millis();
-    // Base time is 8s, but scrolling logic will dynamically extend it if needed
-    speechBubbleTimer = millis() + 8000; 
+  if (currentEmotion != ALARM_RINGING) drawMenuButton(spr);
 }
 
 void RobotEyes::drawEye(LGFX_Sprite *spr, int x, int y, int side, int wOverride, int hOverride)
 {
-  uint16_t scleraColor = TFT_WHITE;
+  // Dark eyes while the robot listens or thinks, so the icon and the word in front of them stand out
+  uint16_t scleraColor = (isListening || isThinking || isWaiting) ? 0x4208 : TFT_WHITE;
   int eW = (wOverride > 0) ? wOverride : eyeW;
   int eH = (hOverride > 0) ? hOverride : eyeH;
   

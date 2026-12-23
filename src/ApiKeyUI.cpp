@@ -19,11 +19,11 @@ void ApiKeyUI::enterKey() {
     setState(State::ENTER);
     Field field;
     field.text = &_key;
-    field.title = "AI KEY";
+    field.title = "AI key";
     field.submitLabel = "Save";
     field.minLength = MIN_KEY_LENGTH;
     field.maxLength = MAX_KEY_LENGTH;
-    field.caption = "Groq key from console.groq.com";
+    field.caption = "From console.groq.com";
     field.isLong = true;
     openKeyboard(field);
 }
@@ -75,7 +75,7 @@ void ApiKeyUI::onPageTap(int16_t x, int16_t y) {
 }
 
 void ApiKeyUI::onPageDraw() {
-    drawHeader("AI KEY");
+    drawHeader("AI key");
 
     switch (_state) {
         case State::CHECKING:
@@ -83,11 +83,11 @@ void ApiKeyUI::onPageDraw() {
             break;
         case State::REJECTED:
             drawMessage("Groq rejected this key", "Look for a typo");
-            drawButton(10, BUTTON_Y, 220, BUTTON_H, "Edit key", COLOR_ACCENT);
+            drawButton(6, BUTTON_Y, 228, BUTTON_H, "Edit key", COLOR_ACCENT);
             break;
         case State::SAVED:
             drawMessage("Key saved", _verified ? "Ready to talk" : "Could not check it");
-            drawButton(10, BUTTON_Y, 220, BUTTON_H, "Done", COLOR_ACCENT);
+            drawButton(6, BUTTON_Y, 228, BUTTON_H, "Done", COLOR_ACCENT);
             break;
         default:
             break;

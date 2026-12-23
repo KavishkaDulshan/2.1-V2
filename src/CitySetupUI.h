@@ -12,6 +12,7 @@ private:
     State _state = State::ENTER;
     String _query;
     bool _searchStarted = false;
+    int _firstResult = 0; // Shown in the first row
     String _message1, _message2; // Shown in FAILED and SAVED
 
     void onOpen() override;

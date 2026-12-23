@@ -7,6 +7,12 @@
 // What the settings pages can ask the robot to do. Implemented in main.cpp.
 // Call these from loop() only. Anything that should survive a reboot is saved.
 
+// --- Sound and vibration ---
+void setVolume(int percent); // Also plays a short beep at the new volume
+int getVolume();
+void setVibration(bool enabled);
+bool isVibrationOn();
+
 // --- Display ---
 void setClockMode(bool enabled);
 void setClockColor(uint16_t color); // RGB565
@@ -17,9 +23,14 @@ void startTimer(int minutes);
 void stopTimer();
 int timerMinutesLeft(); // Rounded up, 0 = not running
 
-// --- Alarm: rings once, at a time on the clock the robot shows ---
-void setAlarm(int minuteOfDay); // 0-1439, or -1 for off
+// --- Alarm: rings at a time on the clock the robot shows ---
+enum class AlarmRepeat { ONCE, DAILY, WEEKDAYS };
+
+void setAlarm(int minuteOfDay, AlarmRepeat repeat); // 0-1439, or -1 for off
 int getAlarm();
+AlarmRepeat getAlarmRepeat();
+int snoozeMinutesLeft(); // Rounded up, 0 = not snoozing
+void stopSnooze();
 bool isClockSet(); // False until the time has been fetched over Wi-Fi
 
 // --- Weather city ---
@@ -40,8 +51,10 @@ enum class KeyState { IDLE, BUSY, VALID, REJECTED, UNKNOWN }; // UNKNOWN = Groq 
 bool startApiKeyCheck(const String& key);  // Runs in llmTask. False = still busy, try again
 KeyState apiKeyState();
 void saveApiKey(const String& key);
+bool hasApiKey(); // Reads the flash, so do not call it in every loop
 
-// Erases every saved setting, including Wi-Fi, and restarts
-void factoryReset();
+// --- System ---
+void restartRobot();
+void factoryReset(); // Erases every saved setting, including Wi-Fi, and restarts
 
 #endif // ROBOT_CONTROL_H

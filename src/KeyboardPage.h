@@ -17,9 +17,9 @@ protected:
         size_t maxLength = 32;
         bool allowEmpty = false; // Also accept no text at all
         String caption;          // Small line above the field
-        const char* hint = "";   // Shown below the field until the text can be submitted
+        const char* hint = "";   // Shown instead of the caption until the text can be submitted
         bool canHide = false;    // Offer Hide/Show
-        bool isLong = false;     // Small text on two lines, so a long key can be checked at a glance
+        bool isLong = false;     // Small text on several lines, so a long key can be checked at a glance
     };
 
     void openKeyboard(const Field& field);

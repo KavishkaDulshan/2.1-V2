@@ -25,6 +25,9 @@ enum Emotion
   CONFUSED
 };
 
+// Over the lower right corner of the face, and at the same place on the clock
+void drawMenuButton(LGFX_Sprite *spr);
+
 class RobotEyes
 {
 private:
@@ -34,8 +37,6 @@ private:
   int eyeR = 19;
   int eyeGap = 45;
   int pupilR = 16;
-
-  uint16_t getEmotionColor(Emotion e);
 
   // --- PHYSICS STATE (PUPIL) ---
   float curX = 0, curY = 0;
@@ -257,12 +258,6 @@ public:
   void setMpuActive(bool active) { mpuActive = active; }
   Emotion getEmotion() { return currentEmotion; }
   Emotion baseEmotion = NEUTRAL; // Default mode to return to (NEUTRAL or CLOCK_MODE)
-
-  // --- LLM SPEECH BUBBLE ---
-  String speechBubbleText = "";
-  unsigned long speechBubbleTimer = 0;
-  unsigned long speechBubbleStartTime = 0;
-  void showSpeechBubble(String text);
 
   // What is ringing while ALARM_RINGING, nullptr = the alarm, which shows the time
   const char* ringText = nullptr;

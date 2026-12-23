@@ -392,6 +392,7 @@ String GroqClient::transcribeAudio(int16_t* pcm_data, size_t num_samples) {
         if (http_response_buffer.length() > 0) {
             Serial.println("[STT] Error (first 200): " + http_response_buffer.substring(0, 200));
         }
+        transcribedText = "[API_ERROR]";
     }
 
     return transcribedText;

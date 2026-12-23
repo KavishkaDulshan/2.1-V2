@@ -11,7 +11,7 @@ static const int KEYBOARD_Y = 120;
 static const int KEY_W = 24;
 static const int KEY_H = 40;
 
-static const int LONG_FIELD_CHARS = 34; // Per line, at text size 1
+static const int LONG_FIELD_LINES = 3;
 
 void KeyboardPage::openKeyboard(const Field& field) {
     _field = field;
@@ -127,7 +127,7 @@ void KeyboardPage::onTap(int16_t x, int16_t y) {
     int key = keyAt(x, y);
     if (key != -1) {
         pressKey(_keys[key].code);
-    } else if (_field.canHide && x > 180 && y > 50 && y < 100) {
+    } else if (_field.canHide && x > 170 && y > 50 && y < 108) {
         _hidden = !_hidden;
         _needsRedraw = true;
     }
@@ -146,13 +146,12 @@ void KeyboardPage::onDraw() {
 }
 
 void KeyboardPage::drawField() {
-    _sprite->setTextSize(1);
-    _sprite->setTextDatum(middle_center);
-    _sprite->setTextColor(COLOR_DIM);
-    _sprite->drawString(fitText(_field.caption, 220), 120, 50);
-    if (!canSubmit()) _sprite->drawString(_field.hint, 120, 106);
+    // The line above the field explains what is still missing, otherwise what the text is for
+    _sprite->setFont(FONT_TEXT);
+    bool needsHint = !canSubmit() && _field.hint[0] != 0;
+    drawText(fitText(needsHint ? String(_field.hint) : _field.caption, 228), 120, 54, FONT_TEXT, needsHint ? COLOR_WARN : COLOR_DIM);
 
-    _sprite->fillRoundRect(10, 60, 220, 36, 6, COLOR_TILE);
+    _sprite->fillRoundRect(6, 66, 228, 50, 6, COLOR_TILE);
     String text = *_field.text;
     if (_field.canHide && _hidden) {
         for (size_t i = 0; i < text.length(); i++) text.setCharAt(i, '*');
@@ -160,29 +159,28 @@ void KeyboardPage::drawField() {
     text += "_";
 
     // Text that is too long for the field shows its end, where the typing happens
-    _sprite->setTextDatum(middle_left);
-    _sprite->setTextColor(COLOR_TEXT);
     if (_field.isLong) {
-        while (text.length() > 2 * LONG_FIELD_CHARS) text.remove(0, LONG_FIELD_CHARS);
-        _sprite->drawString(text.substring(0, LONG_FIELD_CHARS), 18, 71);
-        _sprite->drawString(text.substring(LONG_FIELD_CHARS), 18, 85);
+        _sprite->setFont(&fonts::Font2);
+        std::vector<String> lines(1);
+        for (size_t i = 0; i < text.length(); i++) {
+            if (_sprite->textWidth(lines.back() + text[i]) > 212) lines.push_back("");
+            lines.back() += text[i];
+        }
+        size_t first = lines.size() > LONG_FIELD_LINES ? lines.size() - LONG_FIELD_LINES : 0;
+        for (size_t i = first; i < lines.size(); i++) {
+            drawText(lines[i], 14, 75 + (i - first) * 16, &fonts::Font2, COLOR_TEXT, middle_left);
+        }
     } else {
-        _sprite->setTextSize(1.5);
-        int fieldWidth = _field.canHide ? 160 : 204;
+        _sprite->setFont(FONT_BOLD);
+        int fieldWidth = _field.canHide ? 140 : 208;
         while (_sprite->textWidth(text) > fieldWidth) text.remove(0, 1);
-        _sprite->drawString(text, 18, 78);
+        drawText(text, 16, 91, FONT_BOLD, COLOR_TEXT, middle_left);
     }
 
-    if (_field.canHide) {
-        _sprite->setTextSize(1);
-        _sprite->setTextDatum(middle_center);
-        _sprite->setTextColor(COLOR_ACCENT);
-        _sprite->drawString(_hidden ? "Show" : "Hide", 208, 78);
-    }
+    if (_field.canHide) drawButton(172, 70, 58, 42, _hidden ? "Show" : "Hide", COLOR_OFF);
 }
 
 void KeyboardPage::drawKeys() {
-    _sprite->setTextDatum(middle_center);
     for (size_t i = 0; i < _keys.size(); i++) {
         const Key& key = _keys[i];
         bool highlighted = ((int)i == _pressedKey) ||
@@ -199,18 +197,15 @@ void KeyboardPage::drawKeys() {
             case ' ':           label = "space"; break;
             default:            label = String(key.code); break;
         }
-        _sprite->setTextSize(label.length() == 1 ? 2 : 1.5);
-        _sprite->setTextColor(key.code == KEY_SUBMIT && !canSubmit() ? COLOR_DIM : COLOR_TEXT);
-        _sprite->drawString(label, key.x + key.w / 2, key.y + key.h / 2);
+        drawText(label, key.x + key.w / 2, key.y + key.h / 2, label.length() == 1 ? FONT_TITLE : FONT_BOLD,
+                 key.code == KEY_SUBMIT && !canSubmit() ? COLOR_DIM : COLOR_TEXT);
     }
 
     // The finger covers these small keys, so show the pressed character above it
     if (_pressedKey != -1 && _keys[_pressedKey].code > ' ') {
         const Key& key = _keys[_pressedKey];
-        int x = constrain(key.x + key.w / 2 - 20, 0, 200);
-        _sprite->fillRoundRect(x, key.y - 44, 40, 42, 6, COLOR_ACCENT);
-        _sprite->setTextSize(4);
-        _sprite->setTextColor(COLOR_TEXT);
-        _sprite->drawString(String(key.code), x + 20, key.y - 22);
+        int x = constrain(key.x + key.w / 2 - 22, 0, 196);
+        _sprite->fillRoundRect(x, key.y - 50, 44, 48, 6, COLOR_ACCENT);
+        drawText(String(key.code), x + 22, key.y - 26, &fonts::FreeSansBold24pt7b, COLOR_TEXT);
     }
 }

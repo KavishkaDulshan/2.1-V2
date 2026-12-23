@@ -1,5 +1,5 @@
 #include "ClockUI.h"
-#include "TouchPage.h" // fitText()
+#include "TouchPage.h" // fitText() and fonts
 
 void ClockUI::init(lgfx::LGFX_Device* display) {
     _display = display;
@@ -152,9 +152,8 @@ void ClockUI::draw(RobotEyes& eyes, String weatherCity) {
     _sprite->setTextSize(1);
     _sprite->setTextDatum(textdatum_t::middle_center);
     
-    // Draw shadow
-    _sprite->setTextColor(0x0000);
-    _sprite->drawString(eyes.timeString, 122, 142);
+    // A dark panel, because not every clock colour can be read against every sky
+    _sprite->fillRoundRect(40, 108, 160, 64, 10, 0x0841);
     _sprite->setTextColor(eyes.clockColor);
     _sprite->drawString(eyes.timeString, 120, 140);
 
@@ -209,6 +208,7 @@ void ClockUI::draw(RobotEyes& eyes, String weatherCity) {
     _sprite->setTextDatum(textdatum_t::middle_center);
     _sprite->setTextColor(0xFFFF);
     _sprite->drawString(fitText(_sprite, weatherCity, 230), 120, 304);
+    drawMenuButton(_sprite);
 
     _sprite->pushSprite(0, 0);
 }

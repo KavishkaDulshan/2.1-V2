@@ -30,9 +30,10 @@ This project runs a companion robot control system on an **ESP32-S3-N16R8** deve
 │   ├── main.cpp                 # Main setup, loop, and background tasks
 │   ├── RobotEyes.cpp            # Eye physics, UI overlays, & rendering logic
 │   ├── RobotEyes.h              # Eye structures and declarations
-│   ├── SettingsUI.cpp           # Settings menu on the touchscreen
+│   ├── SettingsUI.cpp           # The menu on the touchscreen
 │   ├── WifiSetupUI.cpp          # Wi-Fi setup (also CitySetupUI, ApiKeyUI)
 │   ├── MultiNet.cpp             # Keyword detection
+│   ├── SpeechDetector.cpp       # Notices when someone speaks, for hold and speak
 │   └── GroqClient.cpp           # Speech-to-text, chat and text-to-speech
 ├── lib_fix/                     # Fixes for Espressif's speech library
 └── README.md                    # Project documentation
@@ -46,41 +47,54 @@ This project runs a companion robot control system on an **ESP32-S3-N16R8** deve
 The core of the robot is an advanced physics-based eye rendering engine powered by **LovyanGFX**. The eyes exhibit fluid, spring-physics-based movements (`spring`, `damping`, `mass`) to simulate natural saccades and emotion. 
 Supported states include: `NEUTRAL`, `HAPPY`, `SAD`, `ANGRY`, `SLEEPY`, `ASLEEP`, `DIZZY`, `PANIC`, and `INNOCENT`.
 
-### 2. On-Device Settings
-Swipe left from the right edge of the screen to open **Settings**. Settings are saved on the robot and survive a restart, except a running timer.
+### 2. Talking to the Robot
+**Hold the touch sensor and speak.** The robot shows "Listening", stops recording when you stop speaking, and answers. You can also say "Hey two point one" first.
+
+| Touch | What happens |
+| :--- | :--- |
+| Quick tap | Happy face |
+| Three quick taps | Playful face |
+| Hold and speak | Voice chat |
+| Hold and stay silent | After 2 seconds the robot purrs. Nothing is recorded or sent |
+| Touch while it sleeps | It wakes up |
+| Touch in guard mode | Warning |
+| Touch while it rings | The ringing stops |
+
+Someone else talking close to the robot while you hold the sensor can start a chat by mistake.
+
+### 3. The Menu
+Tap the button with three lines next to the eyes, or swipe in from the left or right edge. Settings are saved on the robot and survive a restart, except a running timer and a snoozing alarm.
 
 | Tile | What it does |
 | :--- | :--- |
-| **Display** | Switches between the robot eyes and the clock, and sets the clock colour |
-| **Status Bar** | Shows or hides the small Wi-Fi and time indicators above the eyes |
+| **Sound** | Volume, and a switch that turns all vibration off |
+| **Display** | Switches between the robot eyes and the clock, sets the clock colour, and has the small status bar with Wi-Fi and time |
 | **Timer** | Starts or cancels a timer of 1 to 120 minutes |
-| **Alarm** | Rings once at the time you set |
+| **Alarm** | Rings once, every day or on weekdays |
 | **Weather** | Searches for your city, which also sets the clock's time zone |
 | **Wi-Fi** | Connects the robot to a network |
-| **AI Key** | Stores the Groq API key used for voice conversations |
-| **Reset** | Erases every setting and restarts |
-
-Volume and a restart button are in the **Control Center**: swipe right from the left edge.
+| **AI key** | Stores the Groq API key used for voice conversations |
+| **System** | Restarts the robot, or erases every setting |
 
 #### First-time setup
 1. **Wi-Fi:** tap your network, type the password and tap **Join**. For a hidden network, tap **Other** and type its name first. Only WPA2/WPA3 and open networks are supported.
 2. **Weather:** type your city, tap **Search** and pick it from the list.
-3. **AI Key:** type your key from [console.groq.com](https://console.groq.com). It is about 56 characters long and upper and lower case matter. The robot checks it with Groq before saving it.
+3. **AI key:** type your key from [console.groq.com](https://console.groq.com). It is about 56 characters long and upper and lower case matter. The robot checks it with Groq before saving it.
 
 The on-screen keys are small, so a stylus or fingernail works best. A wrong password or a rejected key never replaces one that already works.
 
-### 3. Weather & Clock Mode
+### 4. Weather & Clock Mode
 The robot has an animated full-screen clock with live weather.
 - **Live Weather:** the robot gets the weather from the **OpenWeatherMap API** every 10 minutes.
 - **Time-based Environments:** the background follows the time of day, with stars at night and clouds, sun or rain to match the weather.
-- **Leaving the clock:** hold the middle of the screen for a second, or choose **Robot Eyes** in Settings.
+- **Leaving the clock:** hold the middle of the screen for a second, or choose **Eyes** under **Display** in the menu.
 
-### 4. Timer & Alarm
+### 5. Timer & Alarm
 - **Timer:** a green bar under the eyes fills up as time passes. When it finishes, the robot rings like the alarm.
-- **Alarm:** the robot plays a tone, vibrates and shows a ringing bell for up to a minute. Tap the screen or the touch sensor to stop it. The tone follows the volume, so at 0% it only vibrates. The alarm follows the time shown on the robot's clock, so it needs Wi-Fi after a restart to know the time.
+- **Alarm:** the robot plays a tone, vibrates and shows a ringing bell for up to a minute. Tap **Snooze 10 min** to be reminded again, or **Stop** or the touch sensor to end it. The tone follows the volume, so at 0% it only vibrates. The alarm follows the time shown on the robot's clock, so it needs Wi-Fi after a restart to know the time.
 
-### 5. Factory Reset
-Use **Reset** in Settings. It asks first, then erases all settings, including Wi-Fi and the AI key.
+### 6. Factory Reset
+Use **Erase all settings** under **System** in the menu. It asks first, then erases all settings, including Wi-Fi and the AI key.
 
 ---
 
@@ -108,11 +122,11 @@ The robot listens for three phrases with **MultiNet7**, a speech model from Espr
 
 | Say | What happens |
 | :--- | :--- |
-| **"Hey two point one"** | Wakes the robot. While you hold the touch sensor, it starts a voice chat |
+| **"Hey two point one"** | Wakes the robot. With the touch sensor held or just touched, it starts a voice chat |
 | **"Guard my desk"** | Starts guard mode |
 | **"Go to sleep"** | Sends the robot to sleep |
 
-Detection pauses while the robot records, thinks or speaks, so it does not react to its own voice.
+Detection pauses while the robot records a question, thinks or speaks, so it does not react to its own voice.
 
 ### Installing the voice model
 The model has its own flash partition (`voice` in `partitions.csv`). A new board needs both commands, in this order. After that, only the first one is needed for new firmware.

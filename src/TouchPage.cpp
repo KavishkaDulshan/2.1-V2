@@ -48,7 +48,7 @@ void TouchPage::update(bool isTouched, int16_t touchX, int16_t touchY) {
     int dx = _lastTouchX - _firstTouchX;
     int dy = _lastTouchY - _firstTouchY;
     if (isTap()) {
-        if (_firstTouchX < 60 && _firstTouchY < 40) onBack();
+        if (_firstTouchX < 70 && _firstTouchY < 46) onBack();
         else onTap(_firstTouchX, _firstTouchY);
     } else if (dx > SWIPE_DISTANCE && abs(dy) < dx / 2) {
         onSwipeRight();
@@ -72,39 +72,38 @@ String fitText(LGFX_Sprite* sprite, String text, int maxWidth) {
     return text + "..";
 }
 
+void TouchPage::drawText(const String& text, int x, int y, const lgfx::IFont* font, uint16_t color, textdatum_t datum) {
+    _sprite->setFont(font);
+    _sprite->setTextDatum(datum);
+    _sprite->setTextColor(color);
+    _sprite->drawString(text, x, y);
+}
+
 void TouchPage::drawHeader(const String& title) {
-    _sprite->setTextSize(1.5);
-    _sprite->setTextColor(COLOR_TEXT);
-    _sprite->setTextDatum(middle_center);
-    _sprite->drawString(title, 120, 20);
-    _sprite->fillCircle(25, 20, 15, COLOR_TILE);
-    _sprite->drawString("<", 25, 20);
+    drawText(title, 130, 22, FONT_TITLE, COLOR_TEXT);
+    _sprite->fillRoundRect(6, 3, 46, 38, 8, COLOR_TILE);
+    for (int i = 0; i < 3; i++) { // Back arrow
+        _sprite->drawLine(32 + i, 13, 23 + i, 22, COLOR_TEXT);
+        _sprite->drawLine(23 + i, 22, 32 + i, 31, COLOR_TEXT);
+    }
 }
 
 void TouchPage::drawMessage(const String& line1, const String& line2) {
-    _sprite->setTextSize(1.5);
-    _sprite->setTextDatum(middle_center);
-    _sprite->setTextColor(COLOR_DIM);
-    _sprite->drawString(line1, 120, 140);
-    _sprite->setTextColor(COLOR_TEXT);
-    _sprite->drawString(fitText(line2, 220), 120, 165);
+    drawText(line1, 120, 130, FONT_TEXT, COLOR_DIM);
+    _sprite->setFont(FONT_BOLD);
+    drawText(fitText(line2, 224), 120, 158, FONT_BOLD, COLOR_TEXT);
 }
 
 void TouchPage::drawButton(int x, int y, int w, int h, const String& label, uint16_t color) {
     _sprite->fillRoundRect(x, y, w, h, 8, color);
-    _sprite->setTextSize(1.5);
-    _sprite->setTextDatum(middle_center);
-    _sprite->setTextColor(COLOR_TEXT);
-    _sprite->drawString(label, x + w / 2, y + h / 2);
+    drawText(label, x + w / 2, y + h / 2, FONT_BOLD, COLOR_TEXT);
 }
 
 void TouchPage::drawRow(int row, const String& text, int maxWidth, uint16_t color) {
     int y = ROW_Y + row * ROW_PITCH;
-    _sprite->fillRoundRect(10, y, 220, ROW_H, 8, color);
-    _sprite->setTextSize(1.5);
-    _sprite->setTextDatum(middle_left);
-    _sprite->setTextColor(COLOR_TEXT);
-    _sprite->drawString(fitText(text, maxWidth), 20, y + ROW_H / 2);
+    _sprite->fillRoundRect(6, y, 228, ROW_H, 8, color);
+    _sprite->setFont(FONT_BOLD);
+    drawText(fitText(text, maxWidth), 18, y + ROW_H / 2, FONT_BOLD, COLOR_TEXT, middle_left);
 }
 
 int TouchPage::rowAt(int16_t y) {

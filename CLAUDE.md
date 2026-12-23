@@ -37,21 +37,23 @@ There are no tests: `test/` holds only the PlatformIO README. Changes are verifi
 
 | Task | Core / priority | Role |
 | :--- | :--- | :--- |
-| `i2sReadTask` | 0 / 5 | Mic (I2S0, 16 kHz) into MultiNet's stream buffer and, while recording, the PSRAM LLM buffer |
+| `i2sReadTask` | 0 / 5 | Mic (I2S0, 16 kHz) into MultiNet's stream buffer, `SpeechDetector` and, while recording, the PSRAM LLM buffer |
 | `multiNetTask` | 0 / 4 | Espressif MultiNet7 on 32 ms slices, all the time; sets `keyword_*` flags |
 | `llmTask` | 1 / 2 | Groq speech-to-text, chat, then text-to-speech; also checks a newly typed API key |
 | `weatherTask` | 1 / 1 | OpenWeatherMap poll and city search; woken early with `xTaskNotifyGive` |
 | `loop()` | 1 / 1 | Wi-Fi, sensors, emotions, timer, alarm, haptics, touch and all drawing |
 
-**Voice flow.** The wake word starts a recording only if the capacitive touch sensor (GPIO 14) is held or was released within the last 3 s; otherwise it just plays a wake animation. Releasing the sensor, or reaching 10 s, sets `llm_process_pending` for `llmTask`. The system prompt is built in `llmTask`.
+**Voice flow.** Pressing the capacitive touch sensor (GPIO 14) starts a recording at once, but only as a probe (`isProbing`): `beginChat()` turns it into a question when `SpeechDetector` hears speech, and `dropRecording()` ends it for a tap (released), petting (2 s of silence) or anything else. While probing the motor stays off, because the microphone hears it. The wake word also starts a recording, but only if the sensor is held or was released within the last 3 s; otherwise it just plays a wake animation. If the sensor is held, the wake word is simply part of the recording that already runs. The end of speech, releasing the sensor, or a full buffer (15 s) sets `llm_process_pending` for `llmTask`. The system prompt is built in `llmTask`.
 
-**Keywords (`MultiNet.cpp`).** Phrases are text plus phonemes in the `PHRASES` table, with several pronunciations per id; `tool/multinet_g2p.py` in ESP-SR makes the phonemes. No training is needed. `keywordsPaused()` in `main.cpp` stops detection while the robot records, thinks or speaks. ESP-SR must stay at 1.9.2: it is the last version for ESP-IDF 4.4, `setCutOff()` writes to a field inside the model because the library's own function is broken, and `lib_fix/` replaces two library objects that leak and crash (they allocate from `mn_pool.c` instead).
+**SpeechDetector.** ESP-SR's voice detector alone also reacts to noise, hum and a TV, so a sound must also be loud enough compared with the room. It listens all the time to know the room, except while the robot itself makes sound. Its limits were tuned with recordings from the robot's own microphone.
+
+**Keywords (`MultiNet.cpp`).** Phrases are text plus phonemes in the `PHRASES` table, with several pronunciations per id; `tool/multinet_g2p.py` in ESP-SR makes the phonemes. No training is needed. `keywordsPaused()` in `main.cpp` stops detection while the robot thinks or speaks, and while it records after the wake word. ESP-SR must stay at 1.9.2: it is the last version for ESP-IDF 4.4, `setCutOff()` writes to a field inside the model because the library's own function is broken, and `lib_fix/` replaces two library objects that leak and crash (they allocate from `mn_pool.c` instead).
 
 **GroqClient.** One persistent HTTPS client serves all three phases and dispatches events on `current_api_phase`, so requests must not overlap; make them only from `llmTask`. `checkApiKey` uses its own short-lived client, but closes the persistent connection first because TLS buffers come from internal RAM. Chat replies stream over SSE and must begin with an `[EMOTION]` tag, which the stream handler strips and applies to the face. Failures come back as sentinel strings such as `[RATE_LIMITED]` and `[API_ERROR]`. Speech plays on I2S1 through a MAX98357 (BCLK 40, WS 41, DOUT 42). Groq speaks at most 200 characters per request, so `playTTS` sends longer text in pieces; each piece downloads while the one before plays. The alarm tone (`startRinging`) uses the same output and waits while the robot speaks.
 
 **Shared state is locked.** `llmTask` and `weatherTask` change `eyes` and `chatUI` while `loop()` draws them. `ChatUI` locks itself. `RobotEyes::update`, `draw` and `setEmotion` do too, but hold `eyes.mutex` around the String members (`timeString`, `weatherIcon`, `weatherCondition`) and around `weatherCity`.
 
-**Screen (240x320).** The normal view is split: `RobotEyes` draws a 240x128 sprite at the top and `ChatUI` a 240x192 sprite below it. `ClockUI`, `DashboardUI` (swipe right from the left edge) and the settings pages are full-screen and replace it. Routing is at the end of `loop()`. Allocate sprites in PSRAM with `setPsram(true)`: using internal RAM previously made `llmTask` creation fail silently.
+**Screen (240x320).** The normal view is split: `RobotEyes` draws a 240x128 sprite at the top and `ChatUI` a 240x192 sprite below it. While the robot rings, `ChatUI` shows the Snooze and Stop buttons instead of the messages. `ClockUI` and the settings pages are full-screen and replace both. Routing is at the end of `loop()`. Allocate sprites in PSRAM with `setPsram(true)`: using internal RAM previously made `llmTask` creation fail silently.
 
 **Memory.** Large buffers go in PSRAM and large JSON documents on the heap. Task stacks are tight.
 
@@ -59,15 +61,15 @@ There are no tests: `test/` holds only the PlatformIO README. Changes are verifi
 
 ### Settings pages
 
-`SettingsUI` (swipe left from the right edge) and the pages it links to all derive from `TouchPage`, which turns raw touches into taps and drags and redraws only when `_needsRedraw` is set. `KeyboardPage` adds the on-screen keyboard for `WifiSetupUI`, `CitySetupUI` and `ApiKeyUI`. `activePage` in `main.cpp` is the open page, and all of them share `pageSprite`.
+`SettingsUI` is the robot's only menu. It opens with the button drawn by `drawMenuButton()` or a swipe from either edge. It and the pages it links to all derive from `TouchPage`, which turns raw touches into taps and drags and redraws only when `_needsRedraw` is set. `KeyboardPage` adds the on-screen keyboard for `WifiSetupUI`, `CitySetupUI` and `ApiKeyUI`. `activePage` in `main.cpp` is the open page, and all of them share `pageSprite`. The fonts and colours of every screen are in `TouchPage.h`.
 
 - Pages change the robot through the functions in `RobotControl.h`, implemented in `main.cpp`, which also save to NVS.
 - Network work must not block `loop()`. A page starts a job (`startCitySearch`, `startApiKeyCheck`), a background task runs it, and the page polls its state from `onUpdate()`. While the state is `BUSY` the task owns the job's data.
 - To add a setting: add a tile and menu in `SettingsUI`, or a `KeyboardPage` plus a `SettingsLink` if it needs typing, and a function in `RobotControl.h`.
 
-Settings live in the NVS namespace `robot`: `ssid`, `pass`, `groq_key`, `city`, `city_lat`, `city_lon`, `tz_offset`, `alarm`, `clk_col`, `clk_mode`, `vol`, `sb_en`, `sb_wifi`, `sb_time`. `factoryReset()` clears it and the Wi-Fi driver's own copy of the network; only the Reset tile calls it.
+Settings live in the NVS namespace `robot`: `ssid`, `pass`, `groq_key`, `city`, `city_lat`, `city_lon`, `tz_offset`, `alarm`, `alarm_rep`, `clk_col`, `clk_mode`, `vol`, `vibe`, `sb_en`, `sb_wifi`, `sb_time`. `factoryReset()` clears it and the Wi-Fi driver's own copy of the network; only the menu's System page calls it.
 
-The alarm is a minute of the day compared with the *displayed* time, which uses the weather city's UTC offset. The alarm and a finished timer both call `startRinging()`. While `isRinging` is set, `loop()` forces `ALARM_RINGING` after all other emotion logic, and shows the face over an open page without closing it.
+The alarm is a minute of the day compared with the *displayed* time, which uses the weather city's UTC offset. A snoozing alarm is only kept in RAM. The alarm and a finished timer both call `startRinging()`. While `isRinging` is set, `loop()` forces `ALARM_RINGING` after all other emotion logic, and shows the face over an open page without closing it.
 
 ### Emotions
 
