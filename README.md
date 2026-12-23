@@ -1,6 +1,6 @@
 # ESP32-S3 Companion Robot (v2.1)
 
-This project runs a companion robot control system on an **ESP32-S3-N16R8** development board. It features dynamic robot eye animations displayed on an OLED monitor, motion sensing (MPU6050), physical/haptic feedback (vibration motor and touch sensor), background I2S audio monitoring, and seamless integration with a custom Flutter mobile application over Bluetooth Low Energy (BLE) and MQTT.
+This project runs a companion robot control system on an **ESP32-S3-N16R8** development board. It features animated robot eyes on a touchscreen, voice conversations, motion sensing (MPU6050), physical/haptic feedback (vibration motor and touch sensor) and background I2S audio monitoring. Everything is set up on the robot's own touchscreen, so no phone or computer is needed after flashing.
 
 ---
 
@@ -8,8 +8,8 @@ This project runs a companion robot control system on an **ESP32-S3-N16R8** deve
 
 | Module | Interface | Pin / Port | Notes |
 | :--- | :--- | :--- | :--- |
-| **TFT Display** (ILI9341, 2.4") | SPI (SPI2) | `SCLK=12`, `MOSI=11`, `MISO=6`, `DC=9`, `CS=8`, `RST=10` | 240×320, LovyanGFX, 27 MHz |
-| **Touch Controller** (XPT2046) | SPI (shared) | `T_CS=3`, `T_CLK=12`, `T_DIN=11`, `T_DO=6` | Not active yet; T_IRQ unconnected |
+| **TFT Display** (ILI9341, 2.4") | SPI (SPI2) | `SCLK=12`, `MOSI=11`, `MISO=6`, `DC=9`, `CS=8`, `RST=10` | 240×320, LovyanGFX, 60 MHz |
+| **Touch Controller** (XPT2046) | SPI (shared) | `T_CS=3`, `T_CLK=12`, `T_DIN=11`, `T_DO=6` | T_IRQ unconnected |
 | **MPU6050 Accelerometer** | I2C | `SDA = 4`, `SCL = 5` | `Wire.begin(4,5)` |
 | **Capacitive Touch** | GPIO | `GPIO 14` | Input trigger |
 | **Vibration Motor** | GPIO | `GPIO 13` | Analog PWM output |
@@ -23,7 +23,6 @@ This project runs a companion robot control system on an **ESP32-S3-N16R8** deve
 
 ```
 2.1/
-├── 2.1App/                      # Flutter Mobile Application Source Code
 ├── .gitignore                   # Optimized Git exclude configurations
 ├── platformio.ini               # PlatformIO project environment definitions
 ├── partitions.csv               # Flash partition layout for ESP32-S3 (16MB)
@@ -31,7 +30,9 @@ This project runs a companion robot control system on an **ESP32-S3-N16R8** deve
 │   ├── main.cpp                 # Main setup, loop, and background tasks
 │   ├── RobotEyes.cpp            # Eye physics, UI overlays, & rendering logic
 │   ├── RobotEyes.h              # Eye structures and declarations
-│   └── MqttManager.cpp          # MQTT communication and command parsing
+│   ├── SettingsUI.cpp           # Settings menu on the touchscreen
+│   ├── WifiSetupUI.cpp          # Wi-Fi setup (also CitySetupUI, ApiKeyUI)
+│   └── GroqClient.cpp           # Speech-to-text, chat and text-to-speech
 ├── lib/                         # Project Libraries
 └── README.md                    # Project documentation
 ```
@@ -44,27 +45,41 @@ This project runs a companion robot control system on an **ESP32-S3-N16R8** deve
 The core of the robot is an advanced physics-based eye rendering engine powered by **LovyanGFX**. The eyes exhibit fluid, spring-physics-based movements (`spring`, `damping`, `mass`) to simulate natural saccades and emotion. 
 Supported states include: `NEUTRAL`, `HAPPY`, `SAD`, `ANGRY`, `SLEEPY`, `ASLEEP`, `DIZZY`, `PANIC`, and `INNOCENT`.
 
-### 2. Flutter Mobile Application Integration
-The robot is controlled via a custom cross-platform Flutter application (`2.1App`). 
-- **BLE Provisioning:** The app uses Bluetooth Low Energy (`flutter_blue_plus`) to discover the robot and securely transmit WiFi credentials, setting up the robot without hardcoded network profiles.
-- **MQTT Command & Control:** Once on the network, the app and robot communicate bidirectionally using an MQTT broker, allowing low-latency remote control over the robot's states and settings.
+### 2. On-Device Settings
+Swipe left from the right edge of the screen to open **Settings**. Settings are saved on the robot and survive a restart, except a running timer and the choice between eyes and clock.
 
-### 3. Dynamic Weather & Clock Mode
-The robot features a responsive, animated clock mode with a real-time weather widget.
-- **Live Weather API:** The Flutter app fetches real-time weather data via the **OpenWeatherMap API** and pushes updates (`weather_temp`, `weather_desc`, `weather_icon`) directly to the robot over MQTT. 
-- **City Search & Caching:** The app includes a user-friendly city search dropdown and persistently caches the selected location (e.g., "London, UK") using `shared_preferences` so weather fetches automatically on boot.
-- **Time-based Environments:** The clock's background animation fluidly shifts between daytime and nighttime themes depending on the hour (e.g., #085893 to #1576ab gradient with twinkles at night vs #99D4FF daylight).
+| Tile | What it does |
+| :--- | :--- |
+| **Display** | Switches between the robot eyes and the clock, and sets the clock colour |
+| **Status Bar** | Shows or hides the small Wi-Fi and time indicators above the eyes |
+| **Timer** | Starts or cancels a timer of 1 to 120 minutes |
+| **Alarm** | Rings once at the time you set |
+| **Weather** | Searches for your city, which also sets the clock's time zone |
+| **Wi-Fi** | Connects the robot to a network |
+| **AI Key** | Stores the Groq API key used for voice conversations |
+| **Reset** | Erases every setting and restarts |
 
-### 4. Phone Notification Mirroring ("Look Here!")
-The robot acts as an intelligent notification extension for your Android smartphone.
-- **Background Isolate Listener:** The Flutter app runs a headless background Dart isolate using `flutter_notification_listener`. It intercepts incoming notifications even when the app is swiped away or the phone is locked.
-- **App Filtering:** It specifically monitors 9 targeted applications: `WhatsApp`, `SMS`, `Phone Calls`, `Telegram`, `Gmail`, `YouTube`, `Facebook`, `Instagram`, and `TikTok`.
-- **Interruptive Animations:** When a notification arrives, it pushes a lightning-fast MQTT payload. The robot instantly snaps its eyes downward to "look" at the screen, and beautifully rendered, pixel-perfect, color-accurate vector logos (drawn purely with LovyanGFX primitives) bounce onto the screen with the sender's name for 4.5 seconds.
-- **Context-Aware Safety:** The robot intelligently ignores notifications if it is currently engaged in a focus task (like the Pomodoro timer) or an alarm mode, preventing unwanted distractions.
+Volume is on the **Dashboard**: swipe right from the left edge.
 
-### 5. Productivity & Utility Overlays
-- **Pomodoro Timer:** The user can start a focus session (e.g., 25 minutes) from the app. The robot displays a sleek, unobtrusive countdown timer overlay beneath its eyes.
-- **Color Customization:** The clock font and UI elements can be dynamically color-shifted (e.g., Red, Green, Blue) via the app.
+#### First-time setup
+1. **Wi-Fi:** tap your network, type the password and tap **Join**. For a hidden network, tap **Other** and type its name first. Only WPA2/WPA3 and open networks are supported.
+2. **Weather:** type your city, tap **Search** and pick it from the list.
+3. **AI Key:** type your key from [console.groq.com](https://console.groq.com). It is about 56 characters long and upper and lower case matter. The robot checks it with Groq before saving it.
+
+The on-screen keys are small, so a stylus or fingernail works best. A wrong password or a rejected key never replaces one that already works.
+
+### 3. Weather & Clock Mode
+The robot has an animated full-screen clock with live weather.
+- **Live Weather:** the robot gets the weather from the **OpenWeatherMap API** every 10 minutes.
+- **Time-based Environments:** the background follows the time of day, with stars at night and clouds, sun or rain to match the weather.
+- **Leaving the clock:** hold the middle of the screen for a second, or choose **Robot Eyes** in Settings.
+
+### 4. Timer & Alarm
+- **Timer:** a green bar under the eyes fills up as time passes. The robot looks happy for a moment when it finishes.
+- **Alarm:** the robot vibrates and shows a ringing bell for up to a minute. Tap the screen or the touch sensor to stop it. The alarm follows the time shown on the robot's clock, so it needs Wi-Fi after a restart to know the time.
+
+### 5. Factory Reset
+Use **Reset** in Settings, or hold the touch sensor for 20 seconds. Both erase all settings, including Wi-Fi and the AI key.
 
 ---
 

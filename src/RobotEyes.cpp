@@ -22,22 +22,6 @@ static void drawRealStar(LGFX_Sprite *spr, int x, int y, int radius, uint16_t co
   }
 }
 
-// Returns the brand accent color for each app (RGB565)
-static uint16_t getAppColor(const String& app) {
-    if (app == "whatsapp")  return 0x07E0; // Green  #00FF00 approx
-    if (app == "youtube")   return 0xF800; // Red
-    if (app == "facebook")  return 0x001F; // Blue
-    if (app == "instagram") return 0xE81F; // Magenta
-    if (app == "gmail")     return 0xF800; // Red
-    if (app == "sms")       return 0x041F; // Blue
-    if (app == "phone")     return 0x07E0; // Green
-    if (app == "telegram")  return 0x24B7; // Telegram Blue
-    if (app == "tiktok")    return 0xFFFF; // White on black
-    return TFT_WHITE;
-}
-
-
-
 void RobotEyes::init()
 {
   randomSeed(esp_random());
@@ -189,10 +173,6 @@ void RobotEyes::setEmotion(Emotion e)
     targetX = 0;
     targetY = 0; // intense stare
   }
-  else if (e == NOTIFICATION)
-  {
-    // Toast overlay — no emotion change needed (kept for enum completeness)
-  }
   else if (e == WARNING_ANIM)
   {
     warningFrame = 0;
@@ -211,14 +191,6 @@ void RobotEyes::setEmotion(Emotion e)
     idleTargetX = 0;
     idleTargetY = 0;
   }
-}
-
-void RobotEyes::triggerNotification(String appName, String sender) {
-    notifAppName = appName;
-    notifSender  = sender;
-    toastActive  = true;
-    toastY       = -30.0f;
-    toastShowUntil = millis() + 5000;
 }
 
 void RobotEyes::lookAt(float x, float y)
@@ -266,17 +238,6 @@ void RobotEyes::update()
   }
 
   unsigned long now = millis();
-
-  // --- NOTIFICATION TOAST SLIDE (runs independently of emotion) ---
-  if (toastActive) {
-    float target = (now < toastShowUntil - 400) ? 3.0f : -32.0f;
-    toastY += (target - toastY) * 0.18f;
-    if (now >= toastShowUntil && toastY < -28.0f) {
-      toastActive   = false;
-      notifAppName  = "";
-      notifSender   = "";
-    }
-  }
 
   // --- DIZZY ANIMATION ---
   if (currentEmotion == DIZZY)
@@ -1311,73 +1272,13 @@ void RobotEyes::draw(LGFX_Sprite *spr)
     drawStatusBar(false);
   }
 
-  // --- DRAW TIMER PROGRESS (POMODORO) ---
+  // --- DRAW TIMER PROGRESS ---
   if (timerActive && timerProgress > 0.0f) {
     // Sleek progress bar at the bottom edge (4px thick)
-    int barWidth = (int)(160.0f * timerProgress);
+    int barWidth = (int)(240.0f * timerProgress);
     spr->fillRect(0, 124, barWidth, 4, TFT_GREEN);
   }
 
-  // --- DRAW NOTIFICATION TOAST (top-right corner, runs over any emotion) ---
-  if (toastActive && toastY > -25.0f) {
-    int ty  = (int)toastY;
-    int tw  = 140;  // Increased toast width to 140px (out of 160px screen)
-    int th  = 22;   // toast height
-    int tx  = 158;  // right edge x
-
-    // Dark pill background with subtle border
-    spr->fillRoundRect(tx - tw, ty, tw, th, 6, 0x18A3);   // dark blueish-grey
-    spr->drawRoundRect(tx - tw, ty, tw, th, 6, 0x4208);   // slightly lighter border
-
-    // Brand-colored dot on the left side of the toast
-    int dotR = 4;
-    int dotX = tx - tw + 8;
-    int dotY = ty + th / 2;
-    uint16_t brandColor = getAppColor(notifAppName);
-    spr->fillCircle(dotX, dotY, dotR, brandColor);
-
-    // Prepare text label (e.g. "WhatsApp - Mom")
-    String displayApp = notifAppName;
-    if (displayApp.length() > 0) {
-        displayApp[0] = toupper(displayApp[0]);
-    }
-    String label = displayApp + " - " + notifSender;
-
-    spr->setTextFont(1);
-    spr->setTextSize(1);
-    spr->setTextColor(TFT_WHITE);
-    spr->setTextDatum(textdatum_t::middle_left);
-
-    int textX = dotX + dotR + 6;
-    int maxTextWidth = (tx - 4) - textX;
-    int labelWidth = spr->textWidth(label);
-
-    if (labelWidth <= maxTextWidth) {
-        // Fits perfectly, no scrolling
-        spr->drawString(label, textX, dotY);
-    } else {
-        // Marquee scrolling logic
-        spr->setClipRect(textX, ty, maxTextWidth, th);
-        
-        // Calculate scroll offset based on time
-        // 5000ms total duration of toast, wait 1s before scrolling
-        unsigned long elapsed = millis() - (toastShowUntil - 5000);
-        int scrollOffset = 0;
-        if (elapsed > 1000) {
-            float scrollProgress = (elapsed - 1000) / 25.0f; // Speed of scroll
-            scrollOffset = (int)scrollProgress;
-            // Cap scroll so it stops when end of text is visible
-            int maxScroll = labelWidth - maxTextWidth + 10; // 10px extra padding
-            if (scrollOffset > maxScroll) {
-                scrollOffset = maxScroll;
-            }
-        }
-        
-        spr->drawString(label, textX - scrollOffset, dotY);
-        spr->clearClipRect();
-    }
-  }
-  
   // --- DRAW LLM SPEECH BUBBLE ---
   if (millis() < speechBubbleTimer) {
       int margin = 10;

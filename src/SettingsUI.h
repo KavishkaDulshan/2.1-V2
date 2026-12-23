@@ -1,88 +1,75 @@
 #ifndef SETTINGS_UI_H
 #define SETTINGS_UI_H
 
-#include <Arduino.h>
-#include <LovyanGFX.hpp>
-#include <Preferences.h>
+#include "TouchPage.h"
 
 enum MenuLevel {
     LEVEL_GRID = 0,
     LEVEL_DISPLAY,
     LEVEL_STATUS_BAR,
-    LEVEL_NOTIFICATIONS,
-    LEVEL_TIMERS
+    LEVEL_TIMER,
+    LEVEL_ALARM,
+    LEVEL_RESET
 };
 
-class SettingsUI {
-public:
-    SettingsUI();
-    
-    void init(lgfx::LGFX_Device* display, Preferences* prefs);
-    bool update(bool isTouched, int16_t touchX, int16_t touchY);
-    void draw();
-    void reset(bool isTouched, int16_t touchX, int16_t touchY);
-    
-    bool wantsToClose() const { return _wantsToClose; }
+// Settings that need a keyboard have their own page, opened by the main loop
+enum class SettingsLink { NONE, WIFI, WEATHER, AI_KEY };
 
-    // External accessors to get applied state
-    bool isClockMode() const { return _isClockMode; }
-    bool isNotificationEnabled() const { return _notificationsEnabled; }
-    
-    // External states pushed in
-    void setClockMode(bool mode) { _isClockMode = mode; _needsRedraw = true; }
+class SettingsUI : public TouchPage {
+public:
+    SettingsLink takeLink();
 
 private:
-    lgfx::LGFX_Device* _display;
-    LGFX_Sprite* _sprite;
-    Preferences* _prefs;
-    
-    bool _needsRedraw;
-    bool _wantsToClose;
-    MenuLevel _currentMenu;
-    
-    // States
-    bool _isClockMode;
-    bool _sbEnable;
-    bool _sbWifi;
-    bool _sbTime;
-    bool _notificationsEnabled;
-    
-    // Timer/Alarm states
-    int _timerMinutes;
-    int _alarmHour;
-    int _alarmMinute;
-    bool _isSettingAlarm; // true = setting alarm, false = setting timer
+    // A scrolling number wheel
+    struct Drum {
+        int minValue = 0;
+        int maxValue = 0;
+        float scrollY = 0;
+        float velocity = 0;
 
-    // Touch tracking
-    bool _wasTouched;
-    int16_t _lastTouchX;
-    int16_t _lastTouchY;
-    
-    // Drum Picker state
-    float _drumScrollY;
-    float _drumVelocity;
-    bool  _drumDragging;
-    int   _drumSelectedIndex;
-    int   _drumMaxIndex;
+        void set(int lowest, int highest, int value);
+        int value() const;
+        void drag(int16_t dy);
+        bool settle(); // One step of coasting to a stop on a number. False = already at rest
+    };
 
-    // Helpers
-    void handleGridTouch(int16_t x, int16_t y);
-    void handleDisplayTouch(int16_t x, int16_t y);
-    void handleStatusBarTouch(int16_t x, int16_t y);
-    void handleNotificationsTouch(int16_t x, int16_t y);
-    void handleTimersTouch(int16_t x, int16_t y);
+    MenuLevel _menu = LEVEL_GRID;
+    SettingsLink _link = SettingsLink::NONE;
+
+    Drum _drums[2];        // Timer: minutes. Alarm: hour and minute
+    int _activeDrum = -1;  // Being dragged, -1 = none
+    int _timerMinutes = 25; // Last chosen length
+    int _timerMinutesLeft = 0;
+    int _shownAlarm = -1;
+
+    void onOpen() override;
+    void onUpdate() override;
+    void onPress(int16_t x, int16_t y) override;
+    void onDrag(int16_t dy) override;
+    void onRelease() override;
+    void onTap(int16_t x, int16_t y) override;
+    void onSwipeRight() override;
+    void onBack() override;
+    void onDraw() override;
+
+    void openMenu(MenuLevel menu);
+    int drumCount() const;
+
+    void handleGridTap(int16_t x, int16_t y);
+    void handleDisplayTap(int16_t x, int16_t y);
+    void handleStatusBarTap(int16_t y);
+    void handleTimerTap(int16_t y);
+    void handleAlarmTap(int16_t x, int16_t y);
+    void handleResetTap(int16_t y);
 
     void drawGrid();
     void drawDisplayMenu();
     void drawStatusBarMenu();
-    void drawNotificationsMenu();
-    void drawTimersMenu();
-    void drawDrumPicker(int x, int y, int w, int h, int maxVal);
-    
-    void drawHeader(String title);
-    void drawBackButton();
-    void drawToggleItem(int y, String label, bool state);
-    void saveBool(const char* key, bool value);
+    void drawTimerMenu();
+    void drawAlarmMenu();
+    void drawResetMenu();
+    void drawToggleItem(int y, const String& label, bool state);
+    void drawDrum(const Drum& drum, int cx, int w, const String& unit);
 };
 
 #endif // SETTINGS_UI_H

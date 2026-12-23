@@ -7,6 +7,10 @@
 class GroqClient {
 public:
     static void init();
+
+    // Ask Groq whether it accepts this key. Returns the HTTP status (401 = rejected),
+    // or 0 or less if there was no answer. Call only from llmTask, like the requests below.
+    static int checkApiKey(const String& key);
     
     // Transcribe a 16kHz 16-bit Mono PCM buffer to text
     static String transcribeAudio(int16_t* pcm_data, size_t num_samples);

@@ -8,22 +8,23 @@
 
 // --- EDGE IMPULSE HEADER ---
 #include "edge-impulse-sdk/classifier/ei_run_classifier.h"
-#include "ChatUI.h"
+#include <ArduinoJson.h>
+#include <Preferences.h>
+#include <WiFi.h>
+#include <esp_http_client.h>
+#include <time.h>
+#include <vector>
 
 #include "RobotEyes.h"
-#include <ArduinoJson.h>
-#include "BleManager.h"
-#include "RobotEyes.h"
+#include "RobotControl.h"
 #include "ChatUI.h"
 #include "ClockUI.h"
 #include "DashboardUI.h"
 #include "SettingsUI.h"
+#include "WifiSetupUI.h"
+#include "CitySetupUI.h"
+#include "ApiKeyUI.h"
 #include "GroqClient.h"
-#include "MqttManager.h"
-#include <time.h>
-#include <ArduinoJson.h>
-#include <WiFiClient.h>
-#include <Preferences.h>
 
 // --- UTILITY CONFIG ---
 const char* ntpServer = "pool.ntp.org";
@@ -35,13 +36,30 @@ bool  timeConfigured = false;
 Fvad *vad_inst = NULL;
 
 String weatherCity = "London,UK";
+bool  hasCityCoordinates = false; // Set for a city picked in Settings, otherwise it is looked up by name
+float weatherLatitude = 0;
+float weatherLongitude = 0;
+volatile bool weatherCityChanged = false;
 long  weatherTimezoneOffset = 0; // UTC offset in seconds from OpenWeatherMap (e.g. 19800 for IST)
 bool  weatherTimezoneReady = false; // false = use NTP local time, true = use city offset
 #define OPENWEATHER_API_KEY "90b5371f426c8985201312f80bfe9eb4"
 
-time_t targetAlarmTime = 0;
-unsigned long pomodoroEndTime = 0;
-bool alarmTriggered = false;
+// Timer
+unsigned long timerStartMs = 0;
+unsigned long timerDurationMs = 0; // 0 = not running
+
+// Alarm
+int alarmMinute = -1; // Minute of the day on the displayed clock, -1 = off
+bool alarmRinging = false;
+unsigned long alarmRingStart = 0;
+const unsigned long ALARM_RING_MS = 60000;
+
+// Jobs that Settings hands to a background task. BUSY means the task owns the data.
+String citySearchQuery = "";
+std::vector<City> citySearchResults;
+volatile SearchState citySearch = SearchState::IDLE; // weatherTask
+String apiKeyToCheck = "";
+volatile KeyState apiKeyCheck = KeyState::IDLE;      // llmTask
 
 // =========================================================================
 // 🛑 DEBUG CONTROL SWITCH
@@ -80,8 +98,11 @@ ChatUI chatUI;
 ClockUI clockUI;
 DashboardUI dashboardUI;
 SettingsUI settingsUI;
+WifiSetupUI wifiSetupUI;
+CitySetupUI citySetupUI;
+ApiKeyUI apiKeyUI;
 bool isDashboardActive = false;
-bool isSettingsActive = false;
+TouchPage* activePage = nullptr; // Settings or one of its setup pages, nullptr = none
 
 // Display Setup
 class LGFX : public lgfx::LGFX_Device {
@@ -146,6 +167,7 @@ public:
 
 LGFX display;
 LGFX_Sprite sprite(&display);
+LGFX_Sprite pageSprite(&display); // Shared by Settings and its setup pages
 
 volatile bool keyword_wake_word = false;
 volatile bool keyword_cmd_sleep = false;
@@ -186,6 +208,129 @@ volatile size_t llm_record_index = 0;
 volatile bool llm_process_pending = false;
 volatile bool llm_armed = false;       // True while user holds touch sensor
 volatile unsigned long lastTouchMs = 0; // Global: last millis() touch was HIGH
+
+// ================= ACTIONS FOR THE SETTINGS PAGES (RobotControl.h) =================
+
+void setClockMode(bool enabled) {
+    eyes.baseEmotion = enabled ? CLOCK_MODE : NEUTRAL;
+    eyes.setEmotion(eyes.baseEmotion);
+}
+
+void setClockColor(uint16_t color) {
+    eyes.clockColor = color;
+    preferences.putUShort("clk_col", color);
+}
+
+void setStatusBar(bool enabled, bool showWifi, bool showTime) {
+    eyes.enableStatusBar = enabled;
+    eyes.sbShowWifi = showWifi;
+    eyes.sbShowTime = showTime;
+    preferences.putBool("sb_en", enabled);
+    preferences.putBool("sb_wifi", showWifi);
+    preferences.putBool("sb_time", showTime);
+}
+
+void startTimer(int minutes) {
+    timerStartMs = millis();
+    timerDurationMs = minutes * 60000UL;
+}
+
+void stopTimer() {
+    timerDurationMs = 0;
+}
+
+int timerMinutesLeft() {
+    unsigned long elapsed = millis() - timerStartMs;
+    if (elapsed >= timerDurationMs) return 0;
+    return (timerDurationMs - elapsed + 59999) / 60000;
+}
+
+void setAlarm(int minuteOfDay) {
+    alarmMinute = minuteOfDay;
+    preferences.putInt("alarm", alarmMinute);
+}
+
+int getAlarm() {
+    return alarmMinute;
+}
+
+bool isClockSet() {
+    return time(nullptr) > 1600000000; // The clock starts in 1970 until the first NTP sync
+}
+
+void stopAlarm() {
+    alarmRinging = false;
+    hasEmotionOverride = false;
+    lastInteractionTime = millis();
+    eyes.setEmotion(guardMode ? GUARDING : eyes.baseEmotion);
+}
+
+bool startCitySearch(const String& query) {
+    if (citySearch == SearchState::BUSY) return false;
+    citySearchQuery = query;
+    citySearch = SearchState::BUSY;
+    xTaskNotifyGive(weatherTaskHandle);
+    return true;
+}
+
+SearchState citySearchState() {
+    return citySearch;
+}
+
+const std::vector<City>& cityResults() {
+    return citySearchResults;
+}
+
+void setWeatherCity(const City& city) {
+    weatherCity = city.name + "," + city.country;
+    weatherLatitude = city.latitude;
+    weatherLongitude = city.longitude;
+    hasCityCoordinates = true;
+    preferences.putString("city", weatherCity);
+    preferences.putFloat("city_lat", weatherLatitude);
+    preferences.putFloat("city_lon", weatherLongitude);
+    Serial.println("Weather city updated to: " + weatherCity);
+
+    eyes.weatherIcon = "loading";
+    weatherCityChanged = true;
+    xTaskNotifyGive(weatherTaskHandle);
+}
+
+bool startApiKeyCheck(const String& key) {
+    if (apiKeyCheck == KeyState::BUSY) return false;
+    apiKeyToCheck = key;
+    apiKeyCheck = KeyState::BUSY;
+    return true;
+}
+
+KeyState apiKeyState() {
+    return apiKeyCheck;
+}
+
+void saveApiKey(const String& key) {
+    preferences.putString("groq_key", key);
+    Serial.println("Groq API key saved");
+}
+
+void factoryReset() {
+    Serial.println("FACTORY RESET: erasing all settings...");
+    analogWrite(VIBE_PIN, 0);
+    display.fillScreen(TFT_BLACK);
+    display.setTextDatum(middle_center);
+    display.setTextSize(2);
+    display.setTextColor(TFT_WHITE);
+    display.drawString("Factory reset...", 120, 160);
+
+    preferences.clear();
+    WiFi.disconnect(true, true); // The Wi-Fi driver keeps its own copy of the network
+    delay(2000);
+    ESP.restart();
+}
+
+static void openPage(TouchPage* page, bool isTouched) {
+    activePage = page;
+    page->open(isTouched);
+}
 
 void i2sReadTask(void *pvParameters) {
     int32_t mic_dma_chunk[AUDIO_CHUNK_SIZE];
@@ -324,6 +469,15 @@ void audioInferenceTask(void *pvParameters) {
 // --- LLM Background Task ---
 void llmTask(void *pvParameters) {
     while (true) {
+        if (apiKeyCheck == KeyState::BUSY) {
+            int status = GroqClient::checkApiKey(apiKeyToCheck);
+            apiKeyToCheck = "";
+            // Only 401 is about the key itself. Groq also answers 403 to networks it blocks.
+            apiKeyCheck = (status == 200) ? KeyState::VALID
+                        : (status == 401) ? KeyState::REJECTED
+                                          : KeyState::UNKNOWN;
+        }
+
         if (llm_process_pending) {
             llm_process_pending = false;
             
@@ -334,7 +488,7 @@ void llmTask(void *pvParameters) {
                 if (apiKey.length() == 0) {
                     Serial.println("🧠 llmTask: Aborting. No API Key set!");
                     eyes.setEmotion(SAD);
-                    chatUI.addMessage("Please set API Key in App", false);
+                    chatUI.addMessage("Please add your AI key in Settings.", false);
                     emotionOverrideTimer = millis() + 5000;
                     hasEmotionOverride = true;
                     llm_record_index = 0;
@@ -429,6 +583,10 @@ void llmTask(void *pvParameters) {
             }
             llm_record_index = 0;
             // Restore emotion state after bubble goes away
+            // Wait 1.5s so the final emotion lingers just a little bit after speaking
+            vTaskDelay(pdMS_TO_TICKS(3000));
+            eyes.baseEmotion = NEUTRAL;
+            eyes.setEmotion(NEUTRAL);
             hasEmotionOverride = false;
             eyes.isListening = false;
             eyes.isThinking = false;
@@ -438,95 +596,149 @@ void llmTask(void *pvParameters) {
     }
 }
 
+// Blocking GET for background tasks. Returns the HTTP status, or -1 if there was no answer.
+int httpGet(const String& url, String& body) {
+    body = "";
+    esp_http_client_config_t config = {};
+    config.url = url.c_str();
+    config.timeout_ms = 5000;
+    esp_http_client_handle_t client = esp_http_client_init(&config);
+    if (client == NULL) return -1;
+
+    int status = -1;
+    if (esp_http_client_open(client, 0) == ESP_OK && esp_http_client_fetch_headers(client) >= 0) {
+        status = esp_http_client_get_status_code(client);
+        char chunk[256];
+        int length;
+        while ((length = esp_http_client_read(client, chunk, sizeof(chunk))) > 0) {
+            body.concat(chunk, length);
+        }
+    }
+    esp_http_client_cleanup(client);
+    return status;
+}
+
+String urlEncode(const String& text) {
+    String encoded = "";
+    for (size_t i = 0; i < text.length(); i++) {
+        char c = text[i];
+        if (isAlphaNumeric(c) || c == '-' || c == '_' || c == '.' || c == ',') {
+            encoded += c;
+        } else {
+            char hex[4];
+            snprintf(hex, sizeof(hex), "%%%02X", (uint8_t)c);
+            encoded += hex;
+        }
+    }
+    return encoded;
+}
+
+// The fonts only cover ASCII, so write accented Latin letters without the accent
+String toAscii(const char* utf8) {
+    static const char LATIN1[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTs"  // U+00C0 to U+00DF
+                                 "aaaaaaaceeeeiiiidnooooo/ouuuuyty"; // U+00E0 to U+00FF
+    String ascii = "";
+    for (const uint8_t* p = (const uint8_t*)utf8; *p; p++) {
+        if (*p < 0x80) ascii += (char)*p;
+        else if (*p == 0xC3 && p[1] >= 0x80 && p[1] < 0xC0) ascii += LATIN1[*++p - 0x80];
+        else if (*p >= 0xC0) ascii += '?'; // First byte of any other character, the rest is skipped
+    }
+    return ascii;
+}
+
+void fetchWeather() {
+    String url = "http://api.openweathermap.org/data/2.5/weather?units=metric&appid=" OPENWEATHER_API_KEY;
+    if (hasCityCoordinates) {
+        url += "&lat=" + String(weatherLatitude, 4) + "&lon=" + String(weatherLongitude, 4);
+    } else {
+        url += "&q=" + urlEncode(weatherCity);
+    }
+
+    String payload;
+    int status = httpGet(url, payload);
+    if (status != 200) {
+        Serial.printf("Weather: request failed, HTTP status %d\n", status);
+        return;
+    }
+    Serial.println("Weather payload: " + payload);
+
+    DynamicJsonDocument doc(2048);
+    DeserializationError error = deserializeJson(doc, payload);
+    if (error) {
+        Serial.println("Weather JSON parse error: " + String(error.c_str()));
+        return;
+    }
+    if (weatherCityChanged) return; // This is still the previous city, the new one is fetched next
+
+    eyes.weatherTemp = doc["main"]["temp"].as<float>();
+    String mainWeather = doc["weather"][0]["main"].as<String>();
+    Serial.println("Parsed Weather: " + mainWeather + ", Temp: " + String(eyes.weatherTemp));
+    if (mainWeather == "Clear") eyes.weatherIcon = "sun";
+    else if (mainWeather == "Rain" || mainWeather == "Drizzle" || mainWeather == "Thunderstorm") eyes.weatherIcon = "rain";
+    else eyes.weatherIcon = "cloud";
+    eyes.weatherCondition = mainWeather;
+
+    // UTC offset of the city in seconds, used for the clock
+    if (doc.containsKey("timezone")) {
+        weatherTimezoneOffset = doc["timezone"].as<long>();
+        preferences.putLong("tz_offset", weatherTimezoneOffset);
+        weatherTimezoneReady  = true;
+        Serial.printf("City timezone offset: %ld seconds (UTC%+.1f)\n",
+            weatherTimezoneOffset, weatherTimezoneOffset / 3600.0f);
+    }
+}
+
+void searchCity() {
+    citySearchResults.clear();
+    String url = "http://api.openweathermap.org/geo/1.0/direct?limit=5&appid=" OPENWEATHER_API_KEY
+                 "&q=" + urlEncode(citySearchQuery);
+    String payload;
+    int status = httpGet(url, payload);
+
+    // Every place comes with its name in dozens of languages, so keep only what is used
+    StaticJsonDocument<256> filter;
+    filter[0]["name"] = true;
+    filter[0]["local_names"]["en"] = true;
+    filter[0]["state"] = true;
+    filter[0]["country"] = true;
+    filter[0]["lat"] = true;
+    filter[0]["lon"] = true;
+
+    DynamicJsonDocument doc(3072);
+    if (status != 200 || deserializeJson(doc, payload, DeserializationOption::Filter(filter))) {
+        Serial.printf("City search failed, HTTP status %d\n", status);
+        citySearch = SearchState::FAILED;
+        return;
+    }
+
+    for (JsonObject place : doc.as<JsonArray>()) {
+        const char* name = place["local_names"]["en"];
+        if (name == nullptr) name = place["name"] | "";
+        City city;
+        city.name = toAscii(name);
+        city.state = toAscii(place["state"] | "");
+        city.country = toAscii(place["country"] | "");
+        city.latitude = place["lat"];
+        city.longitude = place["lon"];
+        citySearchResults.push_back(city);
+    }
+    Serial.printf("City search: %u results\n", (unsigned int)citySearchResults.size());
+    citySearch = SearchState::DONE;
+}
+
 void weatherTask(void *pvParameters) {
     while (true) {
-        if (WiFi.status() == WL_CONNECTED) {
-            WiFiClient client;
-            client.setTimeout(10);
-            if (client.connect("api.openweathermap.org", 80, 5000)) {
-                // Build a fully URL-encoded query string character by character
-                String safeCity = "";
-                for (unsigned int i = 0; i < weatherCity.length(); i++) {
-                    char c = weatherCity[i];
-                    if (isAlphaNumeric(c) || c == '-' || c == '_' || c == '.' || c == ',') {
-                        safeCity += c;
-                    } else {
-                        safeCity += '%';
-                        safeCity += String(c, HEX);
-                    }
-                }
-
-                String request = "GET /data/2.5/weather?q=" + safeCity + "&units=metric&appid=" + String(OPENWEATHER_API_KEY) + " HTTP/1.1\r\n";
-                request += "Host: api.openweathermap.org\r\n";
-                request += "Connection: close\r\n";
-                request += "\r\n";
-                client.print(request);
-
-                // Wait for data
-                unsigned long timeout = millis();
-                while (client.available() == 0) {
-                    if (millis() - timeout > 5000) {
-                        Serial.println("Weather client timeout");
-                        client.stop();
-                        break;
-                    }
-                }
-
-                // Skip HTTP headers — read until blank line
-                while (client.available()) {
-                    String line = client.readStringUntil('\n');
-                    line.trim();
-                    if (line.length() == 0) break; // blank line = end of headers
-                }
-
-                // Read the JSON body
-                String payload = "";
-                while (client.available()) {
-                    payload += (char)client.read();
-                }
-                client.stop();
-                payload.trim();
-
-                Serial.println("Weather payload: " + payload);
-
-                if (payload.length() > 0 && payload.startsWith("{")) {
-                    StaticJsonDocument<2048> doc;
-                    DeserializationError error = deserializeJson(doc, payload);
-                    if (!error) {
-                        eyes.weatherTemp = doc["main"]["temp"].as<float>();
-                        String mainWeather = doc["weather"][0]["main"].as<String>();
-                        Serial.println("Parsed Weather: " + mainWeather + ", Temp: " + String(eyes.weatherTemp));
-                        if (mainWeather == "Clear") eyes.weatherIcon = "sun";
-                        else if (mainWeather == "Rain" || mainWeather == "Drizzle" || mainWeather == "Thunderstorm") eyes.weatherIcon = "rain";
-                        else eyes.weatherIcon = "cloud";
-                        eyes.weatherCondition = mainWeather;
-                        // Parse UTC timezone offset (seconds) from OpenWeatherMap response
-                        if (doc.containsKey("timezone")) {
-                            weatherTimezoneOffset = doc["timezone"].as<long>();
-                            preferences.putLong("tz_offset", weatherTimezoneOffset);
-                            weatherTimezoneReady  = true;
-                            Serial.printf("City timezone offset: %ld seconds (UTC%+.1f)\n",
-                                weatherTimezoneOffset, weatherTimezoneOffset / 3600.0f);
-                        }
-                    } else {
-                        Serial.println("Weather JSON parse error: " + String(error.c_str()));
-                    }
-                } else {
-                    Serial.println("Weather: bad payload or not JSON");
-                }
-            } else {
-                Serial.println("Weather: failed to connect");
-            }
-        }
+        weatherCityChanged = false;
+        if (WiFi.status() == WL_CONNECTED) fetchWeather();
 
         // Retry quickly until data is fetched, then wait 10 minutes
-        uint32_t waitTime = 15000;
-        if (eyes.weatherIcon != "" && eyes.weatherIcon != "loading") {
-            waitTime = 600000;
+        bool hasWeather = (eyes.weatherIcon != "" && eyes.weatherIcon != "loading");
+        TickType_t waitTime = pdMS_TO_TICKS(hasWeather ? 600000 : 15000);
+
+        // Settings wakes this task early for a city search or a new city
+        while (!weatherCityChanged && ulTaskNotifyTake(pdTRUE, waitTime) > 0) {
+            if (citySearch == SearchState::BUSY) searchCity();
         }
-        
-        // Wait for next fetch or a notification to fetch immediately
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(waitTime));
     }
 }
 
@@ -562,6 +774,10 @@ void setup() {
   savedSsid = preferences.getString("ssid", "");
   savedPass = preferences.getString("pass", "");
   weatherCity = preferences.getString("city", "London,UK");
+  hasCityCoordinates = preferences.isKey("city_lat") && preferences.isKey("city_lon");
+  weatherLatitude = preferences.getFloat("city_lat", 0);
+  weatherLongitude = preferences.getFloat("city_lon", 0);
+  alarmMinute = preferences.getInt("alarm", -1);
   weatherTimezoneOffset = preferences.getLong("tz_offset", 19800);
   if (preferences.isKey("tz_offset")) {
       weatherTimezoneReady = true;
@@ -576,9 +792,6 @@ void setup() {
   } else {
       Serial.println("ERR: WebRTC VAD Initialization failed!");
   }
-
-  // Initialize BLE Server for Provisioning FIRST to guarantee memory
-  BleManager::init();
 
   if (savedSsid != "") {
       Serial.println("Found saved Wi-Fi credentials. Connecting in background...");
@@ -610,10 +823,19 @@ void setup() {
   clockUI.init(&display);
   dashboardUI.init(&display);
   dashboardUI.setVolume(preferences.getUInt("vol", 100)); // Load saved volume, default max
-  settingsUI.init(&display, &preferences);
+  pageSprite.setPsram(true);
+  pageSprite.createSprite(240, 320);
+  settingsUI.init(&pageSprite);
+  wifiSetupUI.init(&pageSprite);
+  citySetupUI.init(&pageSprite);
+  apiKeyUI.init(&pageSprite);
+  if (savedSsid == "") {
+      chatUI.addMessage("No Wi-Fi yet. Swipe left from the right edge and tap Wi-Fi.", false);
+  }
   eyes.enableStatusBar = preferences.getBool("sb_en", false);
   eyes.sbShowWifi      = preferences.getBool("sb_wifi", false);
   eyes.sbShowTime      = preferences.getBool("sb_time", false);
+  eyes.clockColor      = preferences.getUShort("clk_col", 0xFFFF);
 
   Wire.begin(4, 5); // Initialize I2C for MPU6050
   if (!mpu.begin()) {
@@ -655,9 +877,6 @@ void setup() {
   xTaskCreatePinnedToCore(i2sReadTask, "I2SRead", 4096, NULL, 5, &i2sTaskHandle, 0);
   xTaskCreatePinnedToCore(audioInferenceTask, "AudioAI", 16384, NULL, 4, &audioTaskHandle, 0);
   
-  // Initialize MQTT Manager
-  MqttManager::init(&eyes);
-  
   // Start Weather Task
   xTaskCreatePinnedToCore(weatherTask, "WeatherTask", 8192, NULL, 1, &weatherTaskHandle, 1);
   
@@ -668,30 +887,6 @@ void setup() {
 }
 
 void loop() {
-  // Check if we received new Wi-Fi credentials via BLE
-  if (BleManager::hasNewCredentials()) {
-      Serial.println("Attempting Wi-Fi Connection with new credentials...");
-      
-      savedSsid = BleManager::getSsid();
-      savedPass = BleManager::getPassword();
-      
-      preferences.putString("ssid", savedSsid);
-      preferences.putString("pass", savedPass);
-
-      // CRITICAL: Shut down BLE completely before attempting Wi-Fi.
-      BleManager::stop();
-      delay(500); // Give the radio time to switch modes
-
-      WiFi.mode(WIFI_STA); 
-      WiFi.disconnect();   
-      delay(100);
-
-      WiFi.begin(savedSsid.c_str(), savedPass.c_str());
-      lastWifiRetryTime = millis();
-      
-      BleManager::clearCredentials();
-  }
-  
   bool isWifiConnected = (WiFi.status() == WL_CONNECTED);
 
   if (isWifiConnected && !wasWifiConnected) {
@@ -703,15 +898,14 @@ void loop() {
       timeConfigured = true;
       Serial.println("NTP Time Sync requested.");
       
-      BleManager::stop(); // Ensure BLE is fully stopped once on Wi-Fi
       wasWifiConnected = true;
   } else if (!isWifiConnected && wasWifiConnected) {
       Serial.println("Wi-Fi Connection Lost! Will auto-reconnect.");
       wasWifiConnected = false;
   }
 
-  // Non-blocking auto-reconnect
-  if (!isWifiConnected && savedSsid != "") {
+  // Non-blocking auto-reconnect (paused while Wi-Fi setup is scanning or joining)
+  if (!isWifiConnected && savedSsid != "" && !wifiSetupUI.isBusy()) {
       if (millis() - lastWifiRetryTime >= WIFI_RETRY_INTERVAL) {
           lastWifiRetryTime = millis();
           Serial.println("Retrying Wi-Fi connection...");
@@ -720,9 +914,6 @@ void loop() {
       }
   }
   
-  // Process MQTT Messages
-  MqttManager::loop();
-
   // --- TIME & UTILITY LOGIC ---
   if (timeConfigured) {
       // Get UTC time from NTP
@@ -731,7 +922,7 @@ void loop() {
 
       // If a city timezone offset has been set, show time for that city.
       // Otherwise fall back to the device's NTP local time.
-      struct tm displayTime;
+      struct tm displayTime = {};
       if (weatherTimezoneReady) {
           // Manually apply the city's UTC offset to raw UTC epoch
           time_t cityTime = utcNow + weatherTimezoneOffset;
@@ -745,46 +936,31 @@ void loop() {
       eyes.timeString = String(timeStringBuff);
       eyes.clockHour  = displayTime.tm_hour;
 
-          if (targetAlarmTime != 0) {
-              time_t now;
-              time(&now);
-              if (now >= targetAlarmTime && !alarmTriggered) {
-                  Serial.println("ALARM TRIGGERED!");
-                  eyes.setEmotion(ALARM_RINGING);
-                  eyes.baseEmotion = ALARM_RINGING; // Temporarily force base
-                  hasEmotionOverride = true;
-                  emotionOverrideTimer = millis() + 60000; // Ring for 1 minute
-                  alarmTriggered = true;
-                  targetAlarmTime = 0; // Clear it
-              }
+      // Ring once when the displayed clock reaches the alarm time
+      static int lastMinute = -1;
+      int minute = displayTime.tm_hour * 60 + displayTime.tm_min;
+      if (isClockSet() && minute != lastMinute) {
+          lastMinute = minute;
+          if (minute == alarmMinute) {
+              Serial.println("ALARM TRIGGERED!");
+              setAlarm(-1);
+              alarmRinging = true;
+              alarmRingStart = millis();
+              lastInteractionTime = millis();
           }
-  }
-
-  // Handle Alarm Reset
-  if (eyes.getEmotion() == ALARM_RINGING) {
-      if (millis() > emotionOverrideTimer) {
-          // Timeout finished
-          eyes.baseEmotion = NEUTRAL;
-          hasEmotionOverride = false;
       }
   }
 
-  // Check Pomodoro Timer
-  if (pomodoroEndTime != 0) {
-      unsigned long nowMs = millis();
-      if (nowMs < pomodoroEndTime) {
+  // Check Timer
+  if (timerDurationMs != 0) {
+      unsigned long elapsed = millis() - timerStartMs;
+      if (elapsed < timerDurationMs) {
           eyes.timerActive = true;
-          // Calculate progress (Assuming 25 min max for now, or we need to store start time. 
-          // For simplicity, just make it a generic active state, or track total duration)
-          // Let's just track it generically or we can set timerProgress from MqttManager
-          eyes.timerProgress = 1.0f - ((float)(pomodoroEndTime - nowMs) / (25 * 60 * 1000.0f)); 
-          if (eyes.timerProgress < 0.0f) eyes.timerProgress = 0.0f;
-          if (eyes.timerProgress > 1.0f) eyes.timerProgress = 1.0f;
+          eyes.timerProgress = (float)elapsed / timerDurationMs;
       } else {
           Serial.println("TIMER FINISHED!");
+          stopTimer();
           eyes.timerActive = false;
-          eyes.timerProgress = 0.0f;
-          pomodoroEndTime = 0;
           eyes.setEmotion(HAPPY);
           hasEmotionOverride = true;
           emotionOverrideTimer = millis();
@@ -842,6 +1018,7 @@ void loop() {
   
   static unsigned long continuousTouchStart = 0;
   static bool wasRawTouched = false;
+  bool sensorPressed = rawTouched && !wasRawTouched;
   
   if (rawTouched) {
       lastTouchMs = millis();
@@ -852,12 +1029,7 @@ void loop() {
       
       // Factory reset on 20s hold
       if (millis() - continuousTouchStart > 20000) {
-          Serial.println("HARDWARE RESET: 20-second hold detected. Wiping NVS...");
-          eyes.setEmotion(PANIC);
-          eyes.showSpeechBubble("Factory Reset...");
-          delay(2000);
-          preferences.clear();
-          ESP.restart();
+          factoryReset();
       }
   }
   wasRawTouched = rawTouched;
@@ -1068,8 +1240,18 @@ void loop() {
       else if (idleTime > 120000 && eyes.getEmotion() != SLEEPY && eyes.getEmotion() != ASLEEP)  eyes.setEmotion(SLEEPY);
   }
 
+  // Runs after all other emotion logic, so nothing can replace a ringing alarm
+  if (alarmRinging) {
+      if (sensorPressed || millis() - alarmRingStart > ALARM_RING_MS) {
+          stopAlarm();
+      } else {
+          lastInteractionTime = millis();
+          if (eyes.getEmotion() != ALARM_RINGING) eyes.setEmotion(ALARM_RINGING);
+      }
+  }
+
   curEmotion = eyes.getEmotion();
-  
+
   if (isTouched && curEmotion == HAPPY) {
       int purr = 195 + (int)(sin(millis() / 30.0) * 60);
       analogWrite(VIBE_PIN, purr);
@@ -1129,9 +1311,27 @@ void loop() {
       if (ty < 0) ty = 0; else if (ty > 320) ty = 320;
   }
 
+  // A tap that stops the alarm must not also press whatever is under the finger
+  static bool isDismissingAlarm = false;
+  static unsigned long dismissTouchMs = 0;
+  if (alarmRinging && isScreenTouched && !wasScreenTouched) {
+      stopAlarm();
+      isDismissingAlarm = true;
+  }
+  if (isDismissingAlarm) {
+      if (isScreenTouched) {
+          isScreenTouched = false;
+          dismissTouchMs = millis();
+      } else if (millis() - dismissTouchMs > 100) { // The panel drops out briefly mid-press
+          isDismissingAlarm = false;
+      }
+  }
+
   // Swipe Activation Logic (Left to Right = Dashboard, Right to Left = Settings)
   static int16_t swipeStartX = -1;
-  if (isScreenTouched && !wasScreenTouched) {
+  if (activePage != nullptr && activePage != &settingsUI) {
+      swipeStartX = -1; // The keyboard reaches both edges, so no edge swipes here
+  } else if (isScreenTouched && !wasScreenTouched) {
       if (tx < 30 || tx > 210) {
           swipeStartX = tx;
       } else {
@@ -1140,45 +1340,48 @@ void loop() {
   } else if (isScreenTouched && swipeStartX != -1) {
       if (swipeStartX < 30 && (tx - swipeStartX > 60)) {
           isDashboardActive = true;
-          isSettingsActive = false;
+          activePage = nullptr;
           dashboardUI.reset(isScreenTouched, tx, ty);
           swipeStartX = -1;
       } else if (swipeStartX > 210 && (swipeStartX - tx > 60)) {
-          isSettingsActive = true;
           isDashboardActive = false;
-          settingsUI.reset(isScreenTouched, tx, ty);
+          openPage(&settingsUI, isScreenTouched);
           swipeStartX = -1;
       }
   } else if (!isScreenTouched) {
       swipeStartX = -1;
   }
-  
+
   // ================= UI ROUTING =================
-  if (isSettingsActive) {
-      // Push state
-      settingsUI.setClockMode(eyes.getEmotion() == CLOCK_MODE);
-      
-      settingsUI.update(isScreenTouched, tx, ty);
-      settingsUI.draw();
-      
-      // Pull state
-      if (settingsUI.isClockMode() && eyes.getEmotion() != CLOCK_MODE) {
-          eyes.setEmotion(CLOCK_MODE);
-          eyes.baseEmotion = CLOCK_MODE;
-      } else if (!settingsUI.isClockMode() && eyes.getEmotion() == CLOCK_MODE) {
-          eyes.setEmotion(NEUTRAL);
-          eyes.baseEmotion = NEUTRAL;
+  if (activePage != nullptr) {
+      if (isScreenTouched) lastInteractionTime = millis(); // Don't fall asleep while someone is typing
+
+      activePage->update(isScreenTouched, tx, ty);
+      activePage->draw();
+
+      // Only set after a successful connection, so a typo never replaces working credentials
+      if (wifiSetupUI.hasNewCredentials()) {
+          savedSsid = wifiSetupUI.getSsid();
+          savedPass = wifiSetupUI.getPassword();
+          preferences.putString("ssid", savedSsid);
+          preferences.putString("pass", savedPass);
+          wifiSetupUI.clearCredentials();
       }
-      
-      // Refresh status bar dynamically
-      eyes.enableStatusBar = preferences.getBool("sb_en", false);
-      eyes.sbShowWifi      = preferences.getBool("sb_wifi", false);
-      eyes.sbShowTime      = preferences.getBool("sb_time", false);
-      
-      if (settingsUI.wantsToClose()) {
-          isSettingsActive = false;
-          display.fillScreen(TFT_BLACK);
-          chatUI.forceRedraw();
+
+      switch (settingsUI.takeLink()) {
+          case SettingsLink::WIFI:    openPage(&wifiSetupUI, isScreenTouched); break;
+          case SettingsLink::WEATHER: openPage(&citySetupUI, isScreenTouched); break;
+          case SettingsLink::AI_KEY:  openPage(&apiKeyUI, isScreenTouched); break;
+          case SettingsLink::NONE:
+              if (!activePage->wantsToClose()) break;
+              if (activePage == &settingsUI) {
+                  activePage = nullptr;
+                  display.fillScreen(TFT_BLACK);
+                  chatUI.forceRedraw();
+              } else {
+                  openPage(&settingsUI, isScreenTouched);
+              }
+              break;
       }
   } else if (isDashboardActive) {
       // Update external state

@@ -47,6 +47,27 @@ void GroqClient::init() {
     }
 }
 
+int GroqClient::checkApiKey(const String& key) {
+    // TLS buffers use scarce internal RAM, so drop the idle connection first
+    if (persistent_client != NULL) esp_http_client_close(persistent_client);
+
+    esp_http_client_config_t config = {};
+    config.url = "https://api.groq.com/openai/v1/models";
+    config.timeout_ms = 15000;
+    config.crt_bundle_attach = esp_crt_bundle_attach;
+    esp_http_client_handle_t client = esp_http_client_init(&config);
+    if (client == NULL) return -1;
+
+    String authHeader = "Bearer " + key;
+    esp_http_client_set_header(client, "Authorization", authHeader.c_str());
+    esp_http_client_perform(client);
+    int statusCode = esp_http_client_get_status_code(client);
+    esp_http_client_cleanup(client);
+
+    Serial.printf("[KEY] HTTP status: %d\n", statusCode);
+    return statusCode;
+}
+
 void GroqClient::generateWavHeader(uint8_t* header, uint32_t sampleRate, uint16_t bitsPerSample, uint16_t channels, uint32_t dataSize) {
     uint32_t fileSize = dataSize + 36;
     uint32_t byteRate = sampleRate * channels * (bitsPerSample / 8);
@@ -230,6 +251,7 @@ esp_err_t _llm_stream_event_handler(esp_http_client_event_t *evt) {
                                             // Parse emotion
                                             String emStr = tag_buffer.substring(1, tag_buffer.length() - 1);
                                             emStr.toUpperCase();
+                                            Serial.println("[DBG] Emotion triggered: " + emStr);
                                             if (emStr == "HAPPY") eyes.setEmotion(HAPPY);
                                             else if (emStr == "ANGRY") eyes.setEmotion(ANGRY);
                                             else if (emStr == "SAD") eyes.setEmotion(SAD);

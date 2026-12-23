@@ -19,7 +19,6 @@ enum Emotion
   WARNING_ANIM,
   CLOCK_MODE,
   ALARM_RINGING,
-  NOTIFICATION,
   LOVE,
   EXCITED,
   CONFUSED
@@ -254,16 +253,6 @@ public:
   Emotion getEmotion() { return currentEmotion; }
   Emotion baseEmotion = NEUTRAL; // Default mode to return to (NEUTRAL or CLOCK_MODE)
 
-  // --- NOTIFICATION MIRRORING ---
-  void triggerNotification(String appName, String sender);
-  String notifAppName = "";
-  String notifSender  = "";
-
-  // --- TOAST OVERLAY STATE ---
-  bool  toastActive    = false;
-  float toastY         = -30.0f;  // current Y (off-screen when -30)
-  unsigned long toastShowUntil = 0;
-
   // --- LLM SPEECH BUBBLE ---
   String speechBubbleText = "";
   unsigned long speechBubbleTimer = 0;
@@ -284,7 +273,7 @@ public:
   bool sbShowTime = false;
   uint8_t currentWifiFrame = 0;
   unsigned long lastWifiFrameTime = 0;
-  // Timer / Alarm
+  // Timer
   bool timerActive = false;
   float timerProgress = 0.0f; // 0.0 to 1.0
 

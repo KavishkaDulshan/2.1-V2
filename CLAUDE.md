@@ -1,0 +1,92 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Desktop companion robot: firmware for an ESP32-S3-N16R8, built with PlatformIO. Everything is configured on the robot's own touchscreen; the earlier Flutter app and its BLE and MQTT links were removed and exist only in git history.
+
+UI, touch and emotion rules for the firmware live in the file below. Follow them when editing `src/`:
+
+@.agents/AGENTS.md
+
+## Commands
+
+If `pio` is not on PATH, use `& "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe"`.
+
+```
+pio run                       # build (only env: esp32s3_n16r8)
+pio run -t upload             # build and flash
+pio device monitor            # serial, 115200 baud
+pio run -t menuconfig         # edit sdkconfig.esp32s3_n16r8
+```
+
+There are no tests: `test/` holds only the PlatformIO README. Changes are verified on hardware through the serial log.
+
+## Build behaviour
+
+- The framework is `espidf, arduino`: ESP-IDF 4.4.7 with Arduino as a component. ESP-IDF APIs (legacy `driver/i2s.h`, `esp_http_client`) and Arduino libraries are mixed freely.
+- `src/` is compiled with `-Werror=format`, so a mismatched `Serial.printf` specifier fails the build.
+- Adding, removing or renaming a source file in `src/`, `include/` or `lib/`, or editing `platformio.ini`, makes PlatformIO wipe the build directory. The next build is a full rebuild, including the Edge Impulse SDK.
+- Editing `platformio.ini` also makes the IDE's PlatformIO extension re-index in `.pio/build`. A build started at the same moment fails with `Permission denied`; wait for the indexing to finish and build again.
+- `sdkconfig.defaults` only seeds `sdkconfig.esp32s3_n16r8`. Existing values in the generated file win, so change them with menuconfig or delete the generated file. Bluetooth is disabled in both. `sdkconfig.4d_systems_*` is left over from an earlier board.
+- `partitions.csv` has a single 3 MB `factory` app slot and no OTA slots. The 4 MB `model` partition is reserved for ESP-SR, which is not used.
+
+## Firmware architecture
+
+`src/main.cpp` owns the hardware setup, all FreeRTOS tasks and the behaviour state machine. Modules reach its globals (`preferences`, `eyes`, `chatUI`, `weatherCity`, ...) through `extern`.
+
+| Task | Core / priority | Role |
+| :--- | :--- | :--- |
+| `i2sReadTask` | 0 / 5 | Mic (I2S0, 16 kHz) into the KWS ring buffer and, while recording, the PSRAM LLM buffer |
+| `audioInferenceTask` | 0 / 4 | libfvad speech gate, then the Edge Impulse classifier; sets `keyword_*` flags |
+| `llmTask` | 1 / 2 | Groq speech-to-text, chat, then text-to-speech; also checks a newly typed API key |
+| `weatherTask` | 1 / 1 | OpenWeatherMap poll and city search; woken early with `xTaskNotifyGive` |
+| `loop()` | 1 / 1 | Wi-Fi, sensors, emotions, timer, alarm, haptics, touch and all drawing |
+
+**Voice flow.** The wake word starts a recording only if the capacitive touch sensor (GPIO 14) is held or was released within the last 3 s; otherwise it just plays a wake animation. Releasing the sensor, or reaching 10 s, sets `llm_process_pending` for `llmTask`. The system prompt is built in `llmTask`.
+
+**GroqClient.** One persistent HTTPS client serves all three phases and dispatches events on `current_api_phase`, so requests must not overlap; make them only from `llmTask`. `checkApiKey` uses its own short-lived client, but closes the persistent connection first because TLS buffers come from internal RAM. Chat replies stream over SSE and must begin with an `[EMOTION]` tag, which the stream handler strips and applies to the face. Failures come back as sentinel strings such as `[RATE_LIMITED]` and `[API_ERROR]`. Speech plays on I2S1 through a MAX98357 (BCLK 40, WS 41, DOUT 42).
+
+**Shared state is unlocked.** `llmTask` changes `eyes` and `chatUI` (including its message vector) while `loop()` reads them, and it can preempt `loop()`.
+
+**Screen (240x320).** The normal view is split: `RobotEyes` draws a 240x128 sprite at the top and `ChatUI` a 240x192 sprite below it. `ClockUI`, `DashboardUI` (swipe right from the left edge) and the settings pages are full-screen and replace it. Routing is at the end of `loop()`. Allocate sprites in PSRAM with `setPsram(true)`: using internal RAM previously made `llmTask` creation fail silently.
+
+**Memory.** Large buffers go in PSRAM and large JSON documents on the heap. Task stacks are tight.
+
+**Wi-Fi.** `loop()` retries the saved network every 10 s, which aborts a scan or join in progress, so it is skipped while `wifiSetupUI.isBusy()`. `WifiSetupUI` hands over credentials only after it has connected with them.
+
+### Settings pages
+
+`SettingsUI` (swipe left from the right edge) and the pages it links to all derive from `TouchPage`, which turns raw touches into taps and drags and redraws only when `_needsRedraw` is set. `KeyboardPage` adds the on-screen keyboard for `WifiSetupUI`, `CitySetupUI` and `ApiKeyUI`. `activePage` in `main.cpp` is the open page, and all of them share `pageSprite`.
+
+- Pages change the robot through the functions in `RobotControl.h`, implemented in `main.cpp`, which also save to NVS.
+- Network work must not block `loop()`. A page starts a job (`startCitySearch`, `startApiKeyCheck`), a background task runs it, and the page polls its state from `onUpdate()`. While the state is `BUSY` the task owns the job's data.
+- To add a setting: add a tile and menu in `SettingsUI`, or a `KeyboardPage` plus a `SettingsLink` if it needs typing, and a function in `RobotControl.h`.
+
+Settings live in the NVS namespace `robot`: `ssid`, `pass`, `groq_key`, `city`, `city_lat`, `city_lon`, `tz_offset`, `alarm`, `clk_col`, `vol`, `sb_en`, `sb_wifi`, `sb_time`. `factoryReset()` clears it and the Wi-Fi driver's own copy of the network; the Reset tile and a 20 s hold on the touch sensor both call it.
+
+The alarm is a minute of the day compared with the *displayed* time, which uses the weather city's UTC offset. While `alarmRinging` is set, `loop()` forces `ALARM_RINGING` after all other emotion logic.
+
+### Emotions
+
+`RobotEyes::currentEmotion` is what is showing; `baseEmotion` is what it returns to. In `loop()`, `hasEmotionOverride` marks a temporary emotion.
+
+`emotionOverrideTimer` is a *start* time: the override ends when `millis() - emotionOverrideTimer > 2000`. Some callers store a future deadline instead (`millis() + 30000`). That underflows and ends the override immediately unless the touch sensor is held, so do not copy the pattern.
+
+A new emotion has to be added in each of these places:
+- the `Emotion` enum, plus `setEmotion`, `update` and `draw`/`drawEye` in `RobotEyes`
+- the emotion switch and the allowed-tag list in the `llmTask` prompt (`main.cpp`)
+- the tag parser in `_llm_stream_event_handler` (`GroqClient.cpp`)
+- optionally, the vibration patterns in `loop()`
+
+## Where the existing docs are wrong
+
+Trust the code over `README.md` and `VAD_IMPLEMENTATION.md` on these points:
+
+- Voice uses Edge Impulse, libfvad and Groq. The README's ESP-SR section is a plan that was never implemented.
+- The KWS window is 24000 samples (1.5 s, 50 VAD frames), not 16000 (33 frames). The `/33` in the serial log is a hardcoded string.
+
+## Other directories
+
+- `lib/edge-impulse-kws` is an Edge Impulse export (labels `wake_word`, `cmd_sleep`, `cmd_guard`, `noise`, `unknown`). Replace it as a whole when retraining. `lib/webrtc_vad` is vendored libfvad.
+- `animations/*.ino` and `original/main.ino` are reference sketches and are not built.
+- `scripts/png_to_rgb565.py <in.png> <var_name> <out.h>` converts an image to a 32x32 RGB565 header and needs Pillow. The `icon_*.h` and `wifi_icons.h` headers in `src/` are not currently included anywhere.
