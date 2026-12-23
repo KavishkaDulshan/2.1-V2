@@ -633,13 +633,23 @@ String urlEncode(const String& text) {
     return encoded;
 }
 
-// The fonts only cover ASCII, so write accented Latin letters without the accent
+// The fonts only cover ASCII, so write accented Latin letters without the accent and typographic signs as plain ones
 String toAscii(const char* utf8) {
     static const char LATIN1[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTs"  // U+00C0 to U+00DF
                                  "aaaaaaaceeeeiiiidnooooo/ouuuuyty"; // U+00E0 to U+00FF
     String ascii = "";
     for (const uint8_t* p = (const uint8_t*)utf8; *p; p++) {
         if (*p < 0x80) ascii += (char)*p;
+        else if (*p == 0xC2 && p[1] == 0xB0) ascii += " degrees "; // Also read aloud by the speech service
+        else if (*p == 0xC2 && p[1] == 0xA0) ascii += ' ';
+        else if (*p == 0xE2 && p[1] == 0x80 && p[2] >= 0x80) {     // U+2000 to U+203F
+            uint8_t c = p[2];
+            if      (c <= 0x8A || c == 0xAF) ascii += ' ';         // Spaces of different widths
+            else if (c >= 0x90 && c <= 0x95) ascii += '-';         // Hyphens and dashes
+            else if (c >= 0x98 && c <= 0x9B) ascii += '\'';
+            else if (c >= 0x9C && c <= 0x9F) ascii += '"';
+            else if (c == 0xA6)              ascii += "...";
+        }
         else if (*p == 0xC3 && p[1] >= 0x80 && p[1] < 0xC0) ascii += LATIN1[*++p - 0x80];
         else if (*p >= 0xC0) ascii += '?'; // First byte of any other character, the rest is skipped
     }

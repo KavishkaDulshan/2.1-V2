@@ -199,6 +199,8 @@ esp_err_t _http_event_handler(esp_http_client_event_t *evt) {
     return ESP_OK;
 }
 
+String toAscii(const char* utf8); // main.cpp
+
 static String llm_complete_response = "";
 static String sse_buffer = "";
 static bool is_parsing_tag = false;
@@ -229,8 +231,9 @@ esp_err_t _llm_stream_event_handler(esp_http_client_event_t *evt) {
                         DynamicJsonDocument doc(1024);
                         DeserializationError err = deserializeJson(doc, jsonStr);
                         if (!err) {
-                            if (doc["choices"][0]["delta"].containsKey("content")) {
-                                String content = doc["choices"][0]["delta"]["content"].as<String>();
+                            const char* delta = doc["choices"][0]["delta"]["content"]; // nullptr if missing or null
+                            if (delta) {
+                                String content = toAscii(delta);
                                 
                                 if (is_parsing_tag) {
                                     for (size_t c = 0; c < content.length(); c++) {
@@ -280,6 +283,8 @@ esp_err_t _llm_stream_event_handler(esp_http_client_event_t *evt) {
                                 }
                             }
                         }
+                    } else if (line.startsWith("{")) { // Not a stream, so an error message
+                        Serial.println("[LLM] Error: " + line.substring(0, 300));
                     }
                 }
             }
@@ -395,14 +400,16 @@ String GroqClient::transcribeAudio(int16_t* pcm_data, size_t num_samples) {
 String GroqClient::chatCompletion(const std::vector<ChatMessage>& history, const String& systemContext) {
     if (history.empty()) return "";
 
-    Serial.println("Sending conversational history to Llama 3 (esp_http_client)...");
+    Serial.println("Sending conversational history to the chat model (esp_http_client)...");
     // Build JSON payload on the HEAP to avoid stack overflow from 8KB DynamicJsonDocument
     DynamicJsonDocument* doc = new DynamicJsonDocument(8192);
     if (!doc) {
         Serial.println("[LLM] ERR: heap alloc for JSON doc failed!");
         return "[API_ERROR]";
     }
-    (*doc)["model"] = "llama-3.1-8b-instant";
+    (*doc)["model"] = "openai/gpt-oss-20b";
+    (*doc)["reasoning_effort"] = "low";    // This model thinks before it answers; keep that short
+    (*doc)["include_reasoning"] = false;   // and do not send the thoughts to the robot
     
     JsonArray messages = doc->createNestedArray("messages");
     
@@ -458,8 +465,8 @@ String GroqClient::chatCompletion(const std::vector<ChatMessage>& history, const
         answerText = "[RATE_LIMITED]";
     } else {
         Serial.printf("\xE2\x9D\x8C [LLM] Request failed. esp_err=%s, HTTP=%d\n", esp_err_to_name(err), statusCode);
-        if (http_response_buffer.length() > 0) {
-            Serial.println("[LLM] Error (first 200): " + http_response_buffer.substring(0, 200));
+        if (sse_buffer.length() > 0) {
+            Serial.println("[LLM] Error: " + sse_buffer.substring(0, 300));
         }
         answerText = "[API_ERROR]";
     }
