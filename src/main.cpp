@@ -1000,7 +1000,7 @@ void loop() {
                   emotionOverrideTimer = millis();
                   hasEmotionOverride   = true;
                   innocentOverride     = true;
-                  innocentReleaseTime  = 0;
+                  innocentReleaseTime  = millis(); // Nobody is touching the sensor, so the 3 s start now
               }
           }
       } else if (guardMode) { // Loud noise
