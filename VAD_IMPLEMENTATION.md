@@ -1,5 +1,7 @@
 # Voice Activity Detection (VAD) Integration
 
+> **Outdated.** This describes the earlier keyword detection with Edge Impulse and libfvad. The firmware now uses Espressif's MultiNet7, see "Keyword Detection" in the [README](README.md).
+
 This document outlines the architecture and implementation of the Voice Activity Detection (VAD) system used in the 2.1 Robot's audio pipeline.
 
 ## Overview

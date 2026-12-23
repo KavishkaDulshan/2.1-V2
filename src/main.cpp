@@ -6,8 +6,6 @@
 #include <driver/i2s.h>
 #include <math.h>
 
-// --- EDGE IMPULSE HEADER ---
-#include "edge-impulse-sdk/classifier/ei_run_classifier.h"
 #include <ArduinoJson.h>
 #include <Preferences.h>
 #include <WiFi.h>
@@ -25,15 +23,13 @@
 #include "CitySetupUI.h"
 #include "ApiKeyUI.h"
 #include "GroqClient.h"
+#include "MultiNet.h"
 
 // --- UTILITY CONFIG ---
 const char* ntpServer = "pool.ntp.org";
 long  gmtOffset_sec = 19800; // Default +5:30 (India)
 int   daylightOffset_sec = 0;
 bool  timeConfigured = false;
-
-#include <fvad.h>
-Fvad *vad_inst = NULL;
 
 String weatherCity = "London,UK";
 bool  hasCityCoordinates = false; // Set for a city picked in Settings, otherwise it is looked up by name
@@ -61,13 +57,6 @@ volatile SearchState citySearch = SearchState::IDLE; // weatherTask
 String apiKeyToCheck = "";
 volatile KeyState apiKeyCheck = KeyState::IDLE;      // llmTask
 
-// =========================================================================
-// 🛑 DEBUG CONTROL SWITCH
-// false = Standard operation, prints AI Thoughts and KeyWord Triggers
-// true  = Prints raw microphone wave for Serial Plotter visualizer
-#define DEBUG_AUDIO_WAVE false 
-// =========================================================================
-
 // --- WI-FI MANAGER CONFIG ---
 Preferences preferences;
 unsigned long lastWifiRetryTime = 0;
@@ -87,10 +76,9 @@ String savedPass = "";
 #define I2S_SCK 16
 #define I2S_PORT I2S_NUM_0
 
-// --- EDGE IMPULSE CONSTANTS ---
+// --- MICROPHONE ---
 #define SAMPLE_RATE 16000
 #define AUDIO_CHUNK_SIZE 160
-#define AUDIO_RING_BUFFER_SIZE 12000
 
 Adafruit_MPU6050 mpu;
 RobotEyes eyes;
@@ -183,22 +171,8 @@ unsigned long innocentReleaseTime = 0;
 bool guardMode = false;
 
 TaskHandle_t i2sTaskHandle;
-TaskHandle_t audioTaskHandle;
 TaskHandle_t weatherTaskHandle;
 bool processCameraData();
-
-int16_t audio_buffer[EI_CLASSIFIER_RAW_SAMPLE_COUNT];
-volatile int ring_position = 0;
-volatile int samples_since_last_inference = 0;
-volatile int16_t max_amplitude = 0;
-
-int microphone_audio_signal_get_data(size_t offset, size_t length, float *out_ptr) {
-    for (size_t i = 0; i < length; i++) {
-        int buffer_index = (ring_position + offset + i) % EI_CLASSIFIER_RAW_SAMPLE_COUNT;
-        out_ptr[i] = (float)audio_buffer[buffer_index];
-    }
-    return 0;
-}
 
 // --- LLM Recording State ---
 #define MAX_RECORDING_SAMPLES 160000 // 10 seconds at 16kHz
@@ -206,8 +180,14 @@ int16_t* llm_record_buffer = nullptr;
 volatile bool is_recording_llm = false;
 volatile size_t llm_record_index = 0;
 volatile bool llm_process_pending = false;
+volatile bool llm_busy = false;        // From the end of a recording until the answer has been spoken
 volatile bool llm_armed = false;       // True while user holds touch sensor
 volatile unsigned long lastTouchMs = 0; // Global: last millis() touch was HIGH
+
+// The robot must not react to its own voice, or to keywords inside a question
+bool keywordsPaused() {
+    return is_recording_llm || llm_process_pending || llm_busy || GroqClient::is_tts_playing;
+}
 
 // ================= ACTIONS FOR THE SETTINGS PAGES (RobotControl.h) =================
 
@@ -334,6 +314,7 @@ static void openPage(TouchPage* page, bool isTouched) {
 
 void i2sReadTask(void *pvParameters) {
     int32_t mic_dma_chunk[AUDIO_CHUNK_SIZE];
+    int16_t samples[AUDIO_CHUNK_SIZE];
     while(true) {
         size_t bytes_read = 0;
         esp_err_t res = i2s_read(I2S_PORT, mic_dma_chunk, AUDIO_CHUNK_SIZE * sizeof(int32_t), &bytes_read, portMAX_DELAY);
@@ -345,7 +326,7 @@ void i2sReadTask(void *pvParameters) {
                 else if (amplified < -32768) amplified = -32768;
                 
                 int16_t sample16 = (int16_t)amplified;
-                audio_buffer[ring_position] = sample16;
+                samples[i] = sample16;
                 
                 if (is_recording_llm && llm_record_buffer != nullptr) {
                     if (llm_record_index < MAX_RECORDING_SAMPLES) {
@@ -356,114 +337,10 @@ void i2sReadTask(void *pvParameters) {
                         llm_process_pending = true;
                     }
                 }
-
-                ring_position = (ring_position + 1) % EI_CLASSIFIER_RAW_SAMPLE_COUNT;
-                
-                if (abs(sample16) > max_amplitude) max_amplitude = abs(sample16);
-                samples_since_last_inference++;
             }
+            multiNetFeed(samples, samples_read);
         }
     }
-}
-
-// --- THE VECTOR-ACCELERATED AI TASK CORE 0 ---
-void audioInferenceTask(void *pvParameters) {
-  if (!DEBUG_AUDIO_WAVE) Serial.println("✅ Edge Impulse Engine Locked & Active!");
-
-  #define INFERENCE_EVERY_SAMPLES (EI_CLASSIFIER_RAW_SAMPLE_COUNT / 3) // Run AI every ~0.33 seconds (if 1s window)
-
-  while (true) {
-      if (samples_since_last_inference >= INFERENCE_EVERY_SAMPLES) {
-          samples_since_last_inference = 0;
-
-          signal_t signal;
-          signal.total_length = EI_CLASSIFIER_RAW_SAMPLE_COUNT;
-          signal.get_data = &microphone_audio_signal_get_data;
-
-          // --- WebRTC VAD Processing ---
-          // WebRTC VAD supports 10, 20, or 30ms frames. At 16kHz, 30ms = 480 samples.
-          int frame_length = 480; 
-          int num_frames = EI_CLASSIFIER_RAW_SAMPLE_COUNT / frame_length; // 16000 / 480 = 33 frames (990ms)
-          int speech_frames = 0;
-
-          if (vad_inst != NULL) {
-              int16_t vad_chunk[480]; // Allocate small buffer on stack (960 bytes instead of 32KB)
-              
-              for (int i = 0; i < num_frames; i++) {
-                  // Extract this frame's 480 samples from the ring buffer
-                  int start_idx = i * frame_length;
-                  for (int j = 0; j < frame_length; j++) {
-                      vad_chunk[j] = audio_buffer[(ring_position + start_idx + j) % EI_CLASSIFIER_RAW_SAMPLE_COUNT];
-                  }
-                  
-                  int vad_res = fvad_process(vad_inst, vad_chunk, frame_length);
-                  if (vad_res == 1) {
-                      speech_frames++;
-                  }
-              }
-          } else {
-              speech_frames = 10; // Bypass if VAD failed to init
-          }
-
-          if (speech_frames < 3) {
-              if (!DEBUG_AUDIO_WAVE) Serial.printf("❌ VAD: Only %d/33 speech frames. Skipping AI.\n", speech_frames);
-              max_amplitude = 0; // Reset amplitude
-              continue;
-          }
-
-          ei_impulse_result_t result = { 0 };
-          EI_IMPULSE_ERROR err = run_classifier(&signal, &result, false);
-          if (err != EI_IMPULSE_OK) {
-              Serial.printf("ERR: run_classifier failed (%d)\n", err);
-              continue;
-          }
-
-          float wake_word_score = 0.0f;
-          float cmd_sleep_score = 0.0f;
-          float cmd_guard_score = 0.0f;
-          float unknown_score = 0.0f;
-
-          for (size_t ix = 0; ix < EI_CLASSIFIER_LABEL_COUNT; ix++) {
-              if (strstr(result.classification[ix].label, "wake") != NULL) wake_word_score = result.classification[ix].value;
-              else if (strstr(result.classification[ix].label, "sleep") != NULL) cmd_sleep_score = result.classification[ix].value;
-              else if (strstr(result.classification[ix].label, "guard") != NULL) cmd_guard_score = result.classification[ix].value;
-              else if (strstr(result.classification[ix].label, "unknown") != NULL) unknown_score = result.classification[ix].value;
-          }
-
-          if (max_amplitude > 800) {
-              if (!DEBUG_AUDIO_WAVE) {
-                  Serial.println("\n--- RAW AI DIAGNOSTICS ---");
-                  Serial.printf("🔊 Peak Volume: %d\n", max_amplitude);
-                  for (size_t ix = 0; ix < EI_CLASSIFIER_LABEL_COUNT; ix++) {
-                      Serial.printf("  -> Label '%s': %5.1f%%\n", result.classification[ix].label, result.classification[ix].value * 100);
-                  }
-              }
-
-              if (wake_word_score >= 0.60f && wake_word_score > unknown_score) {
-                  keyword_wake_word = true;
-                  Serial.println("🎯 ACTION: WAKE WORD TRIGGERED!");
-                  samples_since_last_inference = -(EI_CLASSIFIER_RAW_SAMPLE_COUNT); // Add dead-time
-              } else if (cmd_sleep_score >= 0.60f && cmd_sleep_score > unknown_score) {
-                  keyword_cmd_sleep = true;
-                  Serial.println("💤 ACTION: SLEEP COMMAND TRIGGERED!");
-                  samples_since_last_inference = -(EI_CLASSIFIER_RAW_SAMPLE_COUNT);
-              } else if (cmd_guard_score >= 0.60f && cmd_guard_score > unknown_score) {
-                  keyword_cmd_guard = true;
-                  Serial.println("🛡️ ACTION: GUARD COMMAND TRIGGERED!");
-                  samples_since_last_inference = -(EI_CLASSIFIER_RAW_SAMPLE_COUNT);
-              } else if (max_amplitude > 30000) {
-                  keyword_loud_noise = true;
-                  Serial.println("💥 ACTION: LOUD NOISE DETECTED!");
-                  samples_since_last_inference = -(EI_CLASSIFIER_RAW_SAMPLE_COUNT);
-              } else {
-                  if (!DEBUG_AUDIO_WAVE) Serial.println("❌ ACTION: Ignored (Did not cross 60% confidence)");
-              }
-              if (!DEBUG_AUDIO_WAVE) Serial.println("--------------------------");
-          }
-          max_amplitude = 0;
-      }
-      vTaskDelay(pdMS_TO_TICKS(10));
-  }
 }
 
 // --- LLM Background Task ---
@@ -479,6 +356,7 @@ void llmTask(void *pvParameters) {
         }
 
         if (llm_process_pending) {
+            llm_busy = true;
             llm_process_pending = false;
             
             if (llm_record_index > 0) {
@@ -582,6 +460,7 @@ void llmTask(void *pvParameters) {
                 Serial.println("🧠 llmTask: WARNING — process_pending fired but llm_record_index=0! Possible race condition.");
             }
             llm_record_index = 0;
+            llm_busy = false;
             // Restore emotion state after bubble goes away
             // Wait 1.5s so the final emotion lingers just a little bit after speaking
             vTaskDelay(pdMS_TO_TICKS(3000));
@@ -793,16 +672,6 @@ void setup() {
       weatherTimezoneReady = true;
   }
 
-  // Initialize WebRTC VAD
-  vad_inst = fvad_new();
-  if (vad_inst) {
-      fvad_set_sample_rate(vad_inst, 16000);
-      fvad_set_mode(vad_inst, 2); // Mode 2: Aggressive filtering
-      Serial.println("WebRTC VAD Initialized (Mode 2)");
-  } else {
-      Serial.println("ERR: WebRTC VAD Initialization failed!");
-  }
-
   if (savedSsid != "") {
       Serial.println("Found saved Wi-Fi credentials. Connecting in background...");
       WiFi.mode(WIFI_STA);
@@ -884,8 +753,10 @@ void setup() {
   i2s_set_pin(I2S_PORT, &pin_config);
   i2s_start(I2S_PORT);
 
+  if (!multiNetStart()) {
+      chatUI.addMessage("My voice model is missing, so I cannot hear keywords.", false);
+  }
   xTaskCreatePinnedToCore(i2sReadTask, "I2SRead", 4096, NULL, 5, &i2sTaskHandle, 0);
-  xTaskCreatePinnedToCore(audioInferenceTask, "AudioAI", 16384, NULL, 4, &audioTaskHandle, 0);
   
   // Start Weather Task
   xTaskCreatePinnedToCore(weatherTask, "WeatherTask", 8192, NULL, 1, &weatherTaskHandle, 1);
@@ -1091,13 +962,7 @@ void loop() {
   if (keyword_wake_word || keyword_cmd_sleep || keyword_cmd_guard || keyword_loud_noise) {
       lastInteractionTime = millis();
       
-      if (keyword_loud_noise) {
-          if (guardMode) {
-              eyes.setEmotion(PANIC);
-              emotionOverrideTimer = millis();
-              hasEmotionOverride = true;
-          }
-      } else if (keyword_cmd_sleep) {
+      if (keyword_cmd_sleep) {
           if (!guardMode) { // Ignore sleep command if guarding
               // Trick the idle timer into thinking 120 seconds have passed so it plays SLEEPY naturally then falls ASLEEP 5 seconds later
               lastInteractionTime = millis() - 120001;
@@ -1138,6 +1003,10 @@ void loop() {
                   innocentReleaseTime  = 0;
               }
           }
+      } else if (guardMode) { // Loud noise
+          eyes.setEmotion(PANIC);
+          emotionOverrideTimer = millis();
+          hasEmotionOverride = true;
       }
 
       keyword_wake_word = false;

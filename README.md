@@ -32,8 +32,9 @@ This project runs a companion robot control system on an **ESP32-S3-N16R8** deve
 │   ├── RobotEyes.h              # Eye structures and declarations
 │   ├── SettingsUI.cpp           # Settings menu on the touchscreen
 │   ├── WifiSetupUI.cpp          # Wi-Fi setup (also CitySetupUI, ApiKeyUI)
+│   ├── MultiNet.cpp             # Keyword detection
 │   └── GroqClient.cpp           # Speech-to-text, chat and text-to-speech
-├── lib/                         # Project Libraries
+├── lib_fix/                     # Fixes for Espressif's speech library
 └── README.md                    # Project documentation
 ```
 
@@ -101,46 +102,34 @@ For heavy calculations (such as audio inference and vector graphics rendering), 
 
 ---
 
-## ESP-SR (Keyword Spotting & Voice Commands) Architecture Plan
+## Keyword Detection
 
-The ESP32-S3 is highly capable of running real-time voice keyword spotting and speech command recognition natively. This project is configured to use Espressif's native **ESP-SR** framework to leverage:
+The robot listens for three phrases with **MultiNet7**, a speech model from Espressif's ESP-SR library. It is trained on general English, so the phrases are typed as text and need no recordings.
 
-1. **Hardware Vector Acceleration**: 
-   ESP-SR hooks directly into the ESP32-S3's native 128-bit SIMD vector engine. This accelerates matrix math and audio processing algorithms (like FFT and AFE filtering) up to 10x faster than standard scalar CPU instructions used in software emulation.
-   
-2. **Decoupled Memory Architecture**: 
-   Instead of compiling large neural network weights directly into the firmware binary, ESP-SR stores voice models as an independent `model.bin` file inside a dedicated 4MB flash partition (`model`, configured in `partitions.csv`). At boot time, the ESP-SR memory manager dynamically maps this memory space.
+| Say | What happens |
+| :--- | :--- |
+| **"Hey two point one"** | Wakes the robot. While you hold the touch sensor, it starts a voice chat |
+| **"Guard my desk"** | Starts guard mode |
+| **"Go to sleep"** | Sends the robot to sleep |
 
-3. **True Asynchronous Core Balancing**: 
-   The resource-heavy I2S microphone processing, Acoustic Front End (AFE), Automatic Gain Control (AGC), and acoustic model inference run in a background FreeRTOS thread (`audioInferenceTask`) pinned to **Core 0**. This completely isolates voice processing and prevents it from blocking or stuttering the real-time LovyanGFX display animations and physics engines running concurrently on **Core 1**.
+Detection pauses while the robot records, thinks or speaks, so it does not react to its own voice.
 
-### Implementation Steps
+### Installing the voice model
+The model has its own flash partition (`voice` in `partitions.csv`). A new board needs both commands, in this order. After that, only the first one is needed for new firmware.
 
-#### 1. Hardware Boot PSRAM Configuration
-ESP-SR requires working Octal PSRAM at the hardware level.
-* Run `pio run -t menuconfig` inside the project directory to open Espressif's SDK configuration.
-* Under `Component Config -> ESP32S3-Specific Settings`, verify that PSRAM support (`CONFIG_SPIRAM=y`) is enabled and configured to match the N16R8 module.
+```
+pio run -t upload
+pio run -t upload_voice_model
+```
 
-#### 2. Partition & Model Flashing
-* The voice recognition acoustic model (`model.bin`) must be flashed into the dedicated `model` partition at its corresponding flash offset (defined dynamically or using Espressif's command line flash utilities).
+Without the model, the robot works but shows "My voice model is missing, so I cannot hear keywords."
 
-#### 3. Core 0 Inference Loop
-* Include `<esp_afe_sr_iface.h>` and `<esp_afe_sr_models.h>`.
-* Initialize the Acoustic Front End (AFE) and set up the interface instance:
-  ```cpp
-  esp_afe_sr_iface_t *afe_handle = &ESP_AFE_SR_HANDLE;
-  esp_afe_sr_data_t *afe_data = afe_handle->create_from_config(&afe_config);
-  ```
-* Feed audio frames fetched from the I2S microphone into the AFE processor:
-  ```cpp
-  afe_handle->feed(afe_data, mic_data_buffer);
-  ```
-* Fetch processed AFE frames and run WakeNet (wake word detection) and MultiNet (command phrase recognition):
-  ```cpp
-  afe_fetch_result_t* result = afe_handle->fetch(afe_data);
-  if (result && result->trigger_rv == trigger_wakeup) {
-      // Handle voice triggers and pass command flags to Core 1
-  }
-  ```
+### Adding a phrase
+1. Get the phonemes with `tool/multinet_g2p.py` from ESP-SR (`managed_components/espressif__esp-sr` after a build).
+2. Add a line to `PHRASES` in `src/MultiNet.cpp`, and handle its id in `onPhrase()`.
+
+ESP-SR must stay at version 1.9.2. It is the last one for ESP-IDF 4.4, and `lib_fix/` contains fixes that only fit this version.
+
+---
 
 Kavishka Dulshan...
