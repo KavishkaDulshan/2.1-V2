@@ -47,7 +47,7 @@ The core of the robot is an advanced physics-based eye rendering engine powered 
 Supported states include: `NEUTRAL`, `HAPPY`, `SAD`, `ANGRY`, `SLEEPY`, `ASLEEP`, `DIZZY`, `PANIC`, and `INNOCENT`.
 
 ### 2. On-Device Settings
-Swipe left from the right edge of the screen to open **Settings**. Settings are saved on the robot and survive a restart, except a running timer and the choice between eyes and clock.
+Swipe left from the right edge of the screen to open **Settings**. Settings are saved on the robot and survive a restart, except a running timer.
 
 | Tile | What it does |
 | :--- | :--- |
@@ -60,7 +60,7 @@ Swipe left from the right edge of the screen to open **Settings**. Settings are 
 | **AI Key** | Stores the Groq API key used for voice conversations |
 | **Reset** | Erases every setting and restarts |
 
-Volume is on the **Dashboard**: swipe right from the left edge.
+Volume and a restart button are in the **Control Center**: swipe right from the left edge.
 
 #### First-time setup
 1. **Wi-Fi:** tap your network, type the password and tap **Join**. For a hidden network, tap **Other** and type its name first. Only WPA2/WPA3 and open networks are supported.
@@ -76,11 +76,11 @@ The robot has an animated full-screen clock with live weather.
 - **Leaving the clock:** hold the middle of the screen for a second, or choose **Robot Eyes** in Settings.
 
 ### 4. Timer & Alarm
-- **Timer:** a green bar under the eyes fills up as time passes. The robot looks happy for a moment when it finishes.
-- **Alarm:** the robot vibrates and shows a ringing bell for up to a minute. Tap the screen or the touch sensor to stop it. The alarm follows the time shown on the robot's clock, so it needs Wi-Fi after a restart to know the time.
+- **Timer:** a green bar under the eyes fills up as time passes. When it finishes, the robot rings like the alarm.
+- **Alarm:** the robot plays a tone, vibrates and shows a ringing bell for up to a minute. Tap the screen or the touch sensor to stop it. The tone follows the volume, so at 0% it only vibrates. The alarm follows the time shown on the robot's clock, so it needs Wi-Fi after a restart to know the time.
 
 ### 5. Factory Reset
-Use **Reset** in Settings, or hold the touch sensor for 20 seconds. Both erase all settings, including Wi-Fi and the AI key.
+Use **Reset** in Settings. It asks first, then erases all settings, including Wi-Fi and the AI key.
 
 ---
 

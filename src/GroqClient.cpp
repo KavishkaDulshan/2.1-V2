@@ -127,6 +127,10 @@ static bool tts_i2s_ready = false;
 esp_err_t _tts_event_handler(esp_http_client_event_t *evt) {
     switch (evt->event_id) {
         case HTTP_EVENT_ON_DATA:
+            if (esp_http_client_get_status_code(evt->client) != 200) { // An error message, not sound
+                Serial.printf("[TTS] Error: %.*s\n", min(evt->data_len, 300), (const char*)evt->data);
+                break;
+            }
             if (evt->data_len > 0 && tts_stream_buf != nullptr) {
                 uint8_t* data = (uint8_t*)evt->data;
                 size_t len = evt->data_len;
@@ -168,10 +172,6 @@ esp_err_t _tts_event_handler(esp_http_client_event_t *evt) {
                     }
                 }
             }
-            break;
-        case HTTP_EVENT_ON_FINISH:
-        case HTTP_EVENT_DISCONNECTED:
-            tts_is_downloading = false;
             break;
         default:
             break;
@@ -599,6 +599,106 @@ void ttsPlaybackTask(void *pvParameters) {
     vTaskDelete(NULL);
 }
 
+// --- ALARM TONE ---
+static volatile bool is_ringing = false;
+static TaskHandle_t ring_task = NULL;
+
+// Two short notes every second, in the pause of the alarm vibration in loop()
+static void ringTask(void *pvParameters) {
+    static const float NOTES_HZ[] = {1175.0f, 1568.0f};
+    static const int NOTE_SAMPLES = 24000 * 160 / 1000; // 160 ms each
+    static const int FADE_SAMPLES = 24000 * 8 / 1000;   // Without a fade every note starts and ends with a click
+    static const int TONE_SAMPLES = 2 * NOTE_SAMPLES;
+    static const int CHUNK_SAMPLES = 480; // 20 ms, so the tone stops soon after the alarm is dismissed
+
+    float peak = 20000.0f * preferences.getUInt("vol", 100) / 100.0f;
+    int16_t* tone = (int16_t*)heap_caps_malloc(TONE_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    if (tone != nullptr) {
+        for (int i = 0; i < TONE_SAMPLES; i++) {
+            int n = i % NOTE_SAMPLES;
+            float fade = min(1.0f, min(n, NOTE_SAMPLES - 1 - n) / (float)FADE_SAMPLES);
+            tone[i] = (int16_t)(peak * fade * sinf(2.0f * (float)PI * NOTES_HZ[i / NOTE_SAMPLES] * n / 24000.0f));
+        }
+    }
+
+    while (is_ringing) {
+        vTaskDelay(pdMS_TO_TICKS(1000 - (millis() + 500) % 1000)); // Until half past the next second
+        for (int i = 0; tone != nullptr && i < TONE_SAMPLES && is_ringing && !GroqClient::is_tts_playing; i += CHUNK_SAMPLES) {
+            size_t bytes_written = 0;
+            i2s_write(I2S_NUM_1, tone + i, CHUNK_SAMPLES * sizeof(int16_t), &bytes_written, portMAX_DELAY);
+        }
+    }
+    ring_task = NULL;
+    heap_caps_free(tone);
+    vTaskDelete(NULL);
+}
+
+void GroqClient::startRinging() {
+    initSpeakerI2S();
+    is_ringing = true;
+    if (ring_task != NULL) return; // Still running
+    if (xTaskCreatePinnedToCore(ringTask, "Ring", 4096, NULL, 5, &ring_task, 1) != pdPASS) {
+        Serial.println("ERR: No memory for the alarm tone");
+    }
+}
+
+void GroqClient::stopRinging() {
+    is_ringing = false;
+}
+
+// --- SPEECH ---
+static const size_t TTS_MAX_CHARS = 200; // Groq accepts no more in one request
+
+// Length of the first piece of text to speak: up to the last sentence, comma or word that fits in one request
+static size_t speechPieceLength(const String& text) {
+    if (text.length() <= TTS_MAX_CHARS) return text.length();
+
+    size_t sentence = 0, comma = 0, word = 0;
+    for (size_t i = 1; i <= TTS_MAX_CHARS; i++) {
+        if (text[i] != ' ') continue;
+        char before = text[i - 1];
+        if (before == '.' || before == '!' || before == '?') sentence = i;
+        else if (before == ',' || before == ';' || before == ':') comma = i;
+        else word = i;
+    }
+    if (sentence > 0) return sentence;
+    if (comma > 0) return comma;
+    return word > 0 ? word : TTS_MAX_CHARS;
+}
+
+// Adds the speech for one piece of text to the stream buffer. False = failed
+static bool fetchSpeech(esp_http_client_handle_t client, const String& text) {
+    String safeText = text;
+    safeText.replace("\\", "\\\\");
+    safeText.replace("\"", "\\\"");
+    safeText.replace("\n", " ");
+    safeText.replace("\r", "");
+
+    String payload = "{\"model\":\"canopylabs/orpheus-v1-english\","
+                     "\"input\":\"" + safeText + "\","
+                     "\"voice\":\"hannah\","
+                     "\"response_format\":\"wav\"}";
+
+    tts_bytes_received = 0; // Every piece starts with its own WAV header
+    esp_http_client_set_post_field(client, payload.c_str(), payload.length());
+    esp_err_t err = esp_http_client_perform(client);
+    int statusCode = esp_http_client_get_status_code(client);
+    Serial.printf("[TTS] %u characters, HTTP status: %d\n", (unsigned int)text.length(), statusCode);
+
+    // Half a sample left over from a broken download would turn the next piece into noise
+    xSemaphoreTake(tts_stream_mutex, portMAX_DELAY);
+    if (tts_stream_count % 2 != 0) {
+        tts_stream_count--;
+        tts_stream_write_ptr = (tts_stream_write_ptr + TTS_STREAM_BUF_SIZE - 1) % TTS_STREAM_BUF_SIZE;
+    }
+    xSemaphoreGive(tts_stream_mutex);
+
+    if (err == ESP_OK && statusCode == 200) return true;
+    if (statusCode == 429) Serial.println("🚫 [TTS] RATE LIMIT HIT (HTTP 429)!");
+    else Serial.printf("❌ [TTS] Request failed. esp_err=%s, HTTP=%d\n", esp_err_to_name(err), statusCode);
+    return false;
+}
+
 void GroqClient::playTTS(const String& text) {
     if (text.length() == 0) return;
 
@@ -624,23 +724,11 @@ void GroqClient::playTTS(const String& text) {
     tts_stream_write_ptr = 0;
     tts_stream_read_ptr = 0;
     tts_stream_count = 0;
-    tts_bytes_received = 0;
     tts_is_downloading = true;
     is_tts_playing = true;
 
     // Start background playback task!
     xTaskCreatePinnedToCore(ttsPlaybackTask, "TTS_Play", 4096, NULL, 5, NULL, 1);
-
-    String safeText = text;
-    safeText.replace("\\", "\\\\");
-    safeText.replace("\"", "\\\"");
-    safeText.replace("\n", " ");
-    safeText.replace("\r", "");
-
-    String payload = "{\"model\":\"canopylabs/orpheus-v1-english\","
-                     "\"input\":\"" + safeText + "\","
-                     "\"voice\":\"hannah\","
-                     "\"response_format\":\"wav\"}";
 
     current_api_phase = PHASE_TTS;
     if (persistent_client == NULL) GroqClient::init();
@@ -651,31 +739,18 @@ void GroqClient::playTTS(const String& text) {
     String authHeader = String("Bearer ") + apiKey;
     esp_http_client_set_header(persistent_client, "Authorization", authHeader.c_str());
     esp_http_client_set_header(persistent_client, "Content-Type", "application/json");
-    esp_http_client_set_post_field(persistent_client, payload.c_str(), payload.length());
 
-    esp_err_t err = esp_http_client_perform(persistent_client);
-    int statusCode = esp_http_client_get_status_code(persistent_client);
-
-    Serial.printf("[TTS] HTTP status: %d\n", statusCode);
+    // The next piece downloads while the one before is still playing
+    String rest = text;
+    rest.trim();
+    while (rest.length() > 0) {
+        size_t length = speechPieceLength(rest);
+        if (!fetchSpeech(persistent_client, rest.substring(0, length))) break;
+        rest = rest.substring(length);
+        rest.trim();
+    }
 
     tts_is_downloading = false; // Signal playback task to drain and exit
-
-    if (err != ESP_OK || statusCode != 200) {
-        // Flush any partial garbage data so the playback task exits immediately.
-        // Do NOT force-clear is_tts_playing here, otherwise we free the buffer
-        // while the background task is still running!
-        if (tts_stream_mutex) {
-            xSemaphoreTake(tts_stream_mutex, portMAX_DELAY);
-            tts_stream_count = 0;
-            xSemaphoreGive(tts_stream_mutex);
-        }
-        
-        if (statusCode == 429) {
-            Serial.println("🚫 [TTS] RATE LIMIT HIT (HTTP 429)!");
-        } else {
-            Serial.printf("❌ [TTS] Request failed. esp_err=%s, HTTP=%d\n", esp_err_to_name(err), statusCode);
-        }
-    }
 
     // Block here until the playback task finishes playing the remainder of the buffer
     unsigned long tts_timeout = millis();

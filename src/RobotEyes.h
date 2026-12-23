@@ -2,6 +2,7 @@
 #define ROBOT_EYES_H
 
 #include <LovyanGFX.hpp>
+#include <mutex>
 
 enum Emotion
 {
@@ -235,6 +236,10 @@ private:
   int  clockBgHour = -1; // track when to re-init background
 
 public:
+  // Several tasks use this object. update(), draw() and setEmotion() lock it themselves.
+  // Hold it while reading or changing a String member, which other tasks may do at the same time.
+  std::recursive_mutex mutex;
+
   // AI State Overrides
   bool isListening = false;
   bool isThinking = false;
@@ -259,8 +264,11 @@ public:
   unsigned long speechBubbleStartTime = 0;
   void showSpeechBubble(String text);
 
+  // What is ringing while ALARM_RINGING, nullptr = the alarm, which shows the time
+  const char* ringText = nullptr;
+
   // --- UTILITY DATA ---
-  String timeString = "00:00";
+  String timeString = "--:--";
   int    clockHour  = 12; // 0-23 for sky color logic
   String weatherIcon = ""; // "sun", "cloud", "rain"
   float weatherTemp = 0.0f;

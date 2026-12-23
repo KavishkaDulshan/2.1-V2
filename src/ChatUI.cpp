@@ -22,7 +22,13 @@ void ChatUI::init(lgfx::LGFX_Device* display) {
     _sprite->setFont(&fonts::Font2);
 }
 
+std::vector<ChatMessage> ChatUI::getMessages() {
+    std::lock_guard<std::recursive_mutex> lock(_mutex);
+    return _messages;
+}
+
 void ChatUI::addMessage(String text, bool isUser) {
+    std::lock_guard<std::recursive_mutex> lock(_mutex);
     if (_messages.size() >= MAX_MESSAGES) {
         _messages.erase(_messages.begin());
     }
@@ -40,6 +46,7 @@ void ChatUI::addMessage(String text, bool isUser) {
 }
 
 void ChatUI::appendLastMessage(String text) {
+    std::lock_guard<std::recursive_mutex> lock(_mutex);
     if (_messages.empty()) {
         addMessage(text, false);
         return;
@@ -64,6 +71,7 @@ void ChatUI::appendLastMessage(String text) {
 }
 
 void ChatUI::updateLastMessage(String text) {
+    std::lock_guard<std::recursive_mutex> lock(_mutex);
     if (_messages.empty() || _messages.back().isUser) {
         addMessage(text, false);
         return;
@@ -81,6 +89,7 @@ void ChatUI::updateLastMessage(String text) {
 }
 
 void ChatUI::update(bool isTouched, int touchY) {
+    std::lock_guard<std::recursive_mutex> lock(_mutex);
     unsigned long now = millis();
     int totalH = calculateTotalHeight();
     float maxScroll = (totalH > 192) ? (totalH - 192) : 0;
@@ -213,7 +222,9 @@ void ChatUI::drawWrappedText(String text, int x, int y, int w, bool isUser, int&
 }
 
 void ChatUI::draw() {
+    std::unique_lock<std::recursive_mutex> lock(_mutex);
     if (!_needsRedraw) return;
+    _needsRedraw = false;
 
     _sprite->fillSprite(TFT_BLACK);
     
@@ -246,6 +257,6 @@ void ChatUI::draw() {
         currentY += msgH + 5;
     }
     
+    lock.unlock(); // Text that arrives during the slow transfer is drawn next time
     _sprite->pushSprite(0, 128); // Draw to bottom of 240x320 screen
-    _needsRedraw = false;
 }

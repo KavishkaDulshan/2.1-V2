@@ -10,6 +10,8 @@ public:
     void draw(RobotEyes& eyes, String weatherCity);
 
 private:
+    void drawTemperature(int degrees, int cx, int cy, uint16_t color);
+
     LGFX_Sprite* _sprite;
     lgfx::LGFX_Device* _display;
 

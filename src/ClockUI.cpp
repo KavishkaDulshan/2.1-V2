@@ -1,4 +1,5 @@
 #include "ClockUI.h"
+#include "TouchPage.h" // fitText()
 
 void ClockUI::init(lgfx::LGFX_Device* display) {
     _display = display;
@@ -7,7 +8,24 @@ void ClockUI::init(lgfx::LGFX_Device* display) {
     _sprite->createSprite(240, 320);
 }
 
+// The fonts have no degree sign, so it is drawn as a small ring
+void ClockUI::drawTemperature(int degrees, int cx, int cy, uint16_t color) {
+    static const int RING_W = 11;
+    String number = String(degrees);
+    int numberW = _sprite->textWidth(number);
+    int x = cx - (numberW + RING_W + _sprite->textWidth("C")) / 2;
+
+    _sprite->setTextColor(color);
+    _sprite->setTextDatum(textdatum_t::middle_left);
+    _sprite->drawString(number, x, cy);
+    _sprite->drawCircle(x + numberW + 5, cy - 7, 3, color);
+    _sprite->drawCircle(x + numberW + 5, cy - 7, 2, color);
+    _sprite->drawString("C", x + numberW + RING_W, cy);
+}
+
 void ClockUI::draw(RobotEyes& eyes, String weatherCity) {
+    std::unique_lock<std::recursive_mutex> lock(eyes.mutex);
+
     if (!_bgInitialized) {
         _bgInitialized = true;
         for (int i = 0; i < MAX_CLOCK_STARS; i++) {
@@ -177,20 +195,20 @@ void ClockUI::draw(RobotEyes& eyes, String weatherCity) {
         _sprite->drawLine(iconX + 18, iconY + 14, iconX + 16, iconY + 18, dropC);
     }
 
-    // Condition Text
+    // Condition, temperature and city, one line each
     _sprite->setTextFont(4);
     _sprite->setTextSize(1);
+    if (eyes.weatherCondition != "") { // Empty until the first weather report
+        _sprite->setTextDatum(textdatum_t::middle_center);
+        _sprite->setTextColor(0xFFFF);
+        _sprite->drawString(eyes.weatherCondition, 120, 250);
+        drawTemperature((int)eyes.weatherTemp, 120, 277, 0xFFE0); // Yellow
+    }
+    lock.unlock();
+
     _sprite->setTextDatum(textdatum_t::middle_center);
     _sprite->setTextColor(0xFFFF);
-    _sprite->drawString(eyes.weatherCondition, 120, 250);
-
-    // Temp & City at bottom
-    _sprite->setTextFont(4);
-    _sprite->setTextDatum(textdatum_t::bottom_center);
-    _sprite->setTextColor(0xFFE0); // Yellow Temp
-    String tempStr = String((int)eyes.weatherTemp) + (char)247 + "C";
-    
-    _sprite->drawString(tempStr + " | " + weatherCity, 120, 310);
+    _sprite->drawString(fitText(_sprite, weatherCity, 230), 120, 304);
 
     _sprite->pushSprite(0, 0);
 }

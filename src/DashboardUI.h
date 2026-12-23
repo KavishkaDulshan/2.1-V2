@@ -6,62 +6,57 @@
 
 class DashboardUI {
 public:
-    DashboardUI();
-    
     // Initialize with the main display pointer
     void init(lgfx::LGFX_Device* display);
-    
-    // Update logic for touch interactions
-    // Returns true if the UI was updated/touched
-    bool update(bool isTouched, int16_t touchX, int16_t touchY);
-    
-    // Draw the dashboard to the screen
-    void draw();
-    
+
     // Reset state when opening, seed with current touch state to prevent accidental immediate clicks
     void reset(bool isTouched, int16_t touchX, int16_t touchY);
-    
+
+    void update(bool isTouched, int16_t touchX, int16_t touchY);
+    void draw();
+    void forceRedraw() { _needsRedraw = true; }
+
     // Check if the user wants to close the dashboard
     bool wantsToClose() const { return _wantsToClose; }
 
-    // Setters for external state
-    void setBrightness(uint8_t b) { _brightness = b; _needsRedraw = true; }
-    void setVolume(uint8_t v) { _volume = v; _needsRedraw = true; }
-    void setWifiStatus(bool connected, String ssid) { _wifiConnected = connected; _wifiSsid = ssid; _needsRedraw = true; }
-    void setApiStatus(bool hasKey) { _hasApiKey = hasKey; _needsRedraw = true; }
-    void setBatteryLevel(uint8_t percent) { _batteryPercent = percent; _needsRedraw = true; }
-
-    // Getters for applied state changes
-    uint8_t getBrightness() const { return _brightness; }
+    // True once when the volume slider is let go at a new value. Saving on every step would wear out the flash
+    bool takeVolumeChange();
     uint8_t getVolume() const { return _volume; }
 
+    // Setters for external state
+    void setVolume(uint8_t volume);
+    void setWifiStatus(bool connected, const String& ssid);
+    void setApiStatus(bool hasKey);
+
 private:
-    lgfx::LGFX_Device* _display;
-    LGFX_Sprite* _sprite;
-    
-    bool _needsRedraw;
-    bool _wantsToClose;
-    
+    lgfx::LGFX_Device* _display = nullptr;
+    LGFX_Sprite* _sprite = nullptr;
+
+    bool _needsRedraw = true;
+    bool _wantsToClose = false;
+    bool _isConfirmingRestart = false;
+
     // States
-    uint8_t _brightness;
-    uint8_t _volume;
-    bool _wifiConnected;
-    String _wifiSsid;
-    bool _hasApiKey;
-    uint8_t _batteryPercent;
-    
+    uint8_t _volume = 50;
+    bool _wifiConnected = false;
+    String _wifiSsid = "Disconnected";
+    bool _hasApiKey = false;
+
     // Touch Interaction state
-    bool _wasTouched;
-    int16_t _lastTouchX;
-    int16_t _lastTouchY;
-    
-    // Slider states
-    bool _isDraggingBrightness;
-    bool _isDraggingVolume;
+    bool _wasTouched = false;
+    unsigned long _lastTouchMs = 0;
+    int16_t _firstTouchX = 0;
+    bool _isDraggingVolume = false;
+    uint8_t _volumeBeforeDrag = 0;
+    bool _hasVolumeChange = false;
+
+    void onPress(int16_t x, int16_t y);
 
     // Helper functions for drawing
-    void drawTile(int x, int y, int w, int h, uint16_t color, String label, String value, bool highlight = false);
-    void drawSlider(int x, int y, int w, int h, uint16_t color, String label, float percentage);
+    void drawControls();
+    void drawRestartQuestion();
+    void drawTile(int x, int y, int w, int h, uint16_t color, const String& label, const String& value);
+    void drawVolumeSlider();
     void drawCloseButton();
 };
 

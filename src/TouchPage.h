@@ -12,6 +12,9 @@ static const uint16_t COLOR_DIM    = 0x7BEF; // Gray text
 static const uint16_t COLOR_ON     = 0x07E0; // Green
 static const uint16_t COLOR_DANGER = 0xB800; // Dark red
 
+// Shortens text with ".." until it fits, in the font the sprite is using
+String fitText(LGFX_Sprite* sprite, String text, int maxWidth);
+
 // Base for the full-screen settings pages. It turns raw touches into taps and
 // drags, redraws only when _needsRedraw is set, and has the shared drawing
 // helpers. Only one page is open at a time, so they all share one sprite.
@@ -23,6 +26,7 @@ public:
     void open(bool isTouched = false); // isTouched: the finger that opened the page is still down
     void update(bool isTouched, int16_t touchX, int16_t touchY);
     void draw();
+    void forceRedraw() { _needsRedraw = true; }
 
     bool wantsToClose() const { return _wantsToClose; }
 
@@ -45,7 +49,7 @@ protected:
     virtual void onBack() = 0; // The "<" button in the header
     virtual void onDraw() = 0;
 
-    String fitText(String text, int maxWidth);
+    String fitText(String text, int maxWidth) { return ::fitText(_sprite, text, maxWidth); }
     void drawHeader(const String& title);
     void drawMessage(const String& line1, const String& line2);
     void drawButton(int x, int y, int w, int h, const String& label, uint16_t color);

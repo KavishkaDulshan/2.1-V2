@@ -66,9 +66,9 @@ void TouchPage::draw() {
 
 // ================= DRAWING HELPERS =================
 
-String TouchPage::fitText(String text, int maxWidth) {
-    if (_sprite->textWidth(text) <= maxWidth) return text;
-    while (text.length() > 0 && _sprite->textWidth(text + "..") > maxWidth) text.remove(text.length() - 1);
+String fitText(LGFX_Sprite* sprite, String text, int maxWidth) {
+    if (sprite->textWidth(text) <= maxWidth) return text;
+    while (text.length() > 0 && sprite->textWidth(text + "..") > maxWidth) text.remove(text.length() - 1);
     return text + "..";
 }
 

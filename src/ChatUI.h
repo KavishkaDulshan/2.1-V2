@@ -3,6 +3,7 @@
 
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
+#include <mutex>
 #include <vector>
 
 struct ChatMessage {
@@ -10,6 +11,7 @@ struct ChatMessage {
     bool isUser;
 };
 
+// llmTask adds text while loop() draws it, so every function locks the message list
 class ChatUI {
 public:
     ChatUI();
@@ -22,9 +24,10 @@ public:
     void update(bool isTouched, int touchY); 
     void draw();
     void forceRedraw() { _needsRedraw = true; }
-    const std::vector<ChatMessage>& getMessages() const { return _messages; }
+    std::vector<ChatMessage> getMessages();
 
 private:
+    std::recursive_mutex _mutex;
     lgfx::LGFX_Device* _display;
     LGFX_Sprite* _sprite;
     std::vector<ChatMessage> _messages;

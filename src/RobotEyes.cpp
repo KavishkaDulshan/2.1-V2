@@ -44,6 +44,7 @@ uint16_t RobotEyes::getEmotionColor(Emotion e)
 
 void RobotEyes::setEmotion(Emotion e)
 {
+  std::lock_guard<std::recursive_mutex> lock(mutex);
   currentEmotion = e;
   blinkState = 0;
   isBlinking = false;
@@ -223,6 +224,8 @@ void RobotEyes::setPokedEye(int side) {
 
 void RobotEyes::update()
 {
+  std::lock_guard<std::recursive_mutex> lock(mutex);
+
   // Smooth movement for Pupil
   curX += (targetX - curX) * easeFactor;
   curY += (targetY - curY) * easeFactor;
@@ -839,6 +842,7 @@ void RobotEyes::update()
 
 void RobotEyes::draw(LGFX_Sprite *spr)
 {
+  std::lock_guard<std::recursive_mutex> lock(mutex);
   spr->fillScreen(TFT_BLACK);
 
   // --- STATUS BAR ---
@@ -925,7 +929,7 @@ void RobotEyes::draw(LGFX_Sprite *spr)
     spr->setTextSize(1);
     spr->setTextDatum(textdatum_t::top_center);
     spr->setTextColor(TFT_WHITE, TFT_BLACK);
-    spr->drawString(timeString, 120, 39);
+    if (ringText == nullptr) spr->drawString(timeString, 120, 39);
   } else if (currentEmotion == CLOCK_MODE) {
     return; // Rendered by ClockUI full-screen
   }
@@ -1270,6 +1274,15 @@ void RobotEyes::draw(LGFX_Sprite *spr)
   // Draw full status bar on top for sleeping animations
   if (currentEmotion == SLEEPY || currentEmotion == ASLEEP) {
     drawStatusBar(false);
+  }
+
+  // What is ringing, below the eyes because there is no room for words between them
+  if (currentEmotion == ALARM_RINGING && ringText != nullptr) {
+    spr->setTextFont(2);
+    spr->setTextSize(1);
+    spr->setTextDatum(textdatum_t::bottom_center);
+    spr->setTextColor(TFT_WHITE, TFT_BLACK);
+    spr->drawString(ringText, 120, 127);
   }
 
   // --- DRAW TIMER PROGRESS ---

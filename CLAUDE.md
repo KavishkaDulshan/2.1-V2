@@ -47,9 +47,9 @@ There are no tests: `test/` holds only the PlatformIO README. Changes are verifi
 
 **Keywords (`MultiNet.cpp`).** Phrases are text plus phonemes in the `PHRASES` table, with several pronunciations per id; `tool/multinet_g2p.py` in ESP-SR makes the phonemes. No training is needed. `keywordsPaused()` in `main.cpp` stops detection while the robot records, thinks or speaks. ESP-SR must stay at 1.9.2: it is the last version for ESP-IDF 4.4, `setCutOff()` writes to a field inside the model because the library's own function is broken, and `lib_fix/` replaces two library objects that leak and crash (they allocate from `mn_pool.c` instead).
 
-**GroqClient.** One persistent HTTPS client serves all three phases and dispatches events on `current_api_phase`, so requests must not overlap; make them only from `llmTask`. `checkApiKey` uses its own short-lived client, but closes the persistent connection first because TLS buffers come from internal RAM. Chat replies stream over SSE and must begin with an `[EMOTION]` tag, which the stream handler strips and applies to the face. Failures come back as sentinel strings such as `[RATE_LIMITED]` and `[API_ERROR]`. Speech plays on I2S1 through a MAX98357 (BCLK 40, WS 41, DOUT 42).
+**GroqClient.** One persistent HTTPS client serves all three phases and dispatches events on `current_api_phase`, so requests must not overlap; make them only from `llmTask`. `checkApiKey` uses its own short-lived client, but closes the persistent connection first because TLS buffers come from internal RAM. Chat replies stream over SSE and must begin with an `[EMOTION]` tag, which the stream handler strips and applies to the face. Failures come back as sentinel strings such as `[RATE_LIMITED]` and `[API_ERROR]`. Speech plays on I2S1 through a MAX98357 (BCLK 40, WS 41, DOUT 42). Groq speaks at most 200 characters per request, so `playTTS` sends longer text in pieces; each piece downloads while the one before plays. The alarm tone (`startRinging`) uses the same output and waits while the robot speaks.
 
-**Shared state is unlocked.** `llmTask` changes `eyes` and `chatUI` (including its message vector) while `loop()` reads them, and it can preempt `loop()`.
+**Shared state is locked.** `llmTask` and `weatherTask` change `eyes` and `chatUI` while `loop()` draws them. `ChatUI` locks itself. `RobotEyes::update`, `draw` and `setEmotion` do too, but hold `eyes.mutex` around the String members (`timeString`, `weatherIcon`, `weatherCondition`) and around `weatherCity`.
 
 **Screen (240x320).** The normal view is split: `RobotEyes` draws a 240x128 sprite at the top and `ChatUI` a 240x192 sprite below it. `ClockUI`, `DashboardUI` (swipe right from the left edge) and the settings pages are full-screen and replace it. Routing is at the end of `loop()`. Allocate sprites in PSRAM with `setPsram(true)`: using internal RAM previously made `llmTask` creation fail silently.
 
@@ -65,15 +65,17 @@ There are no tests: `test/` holds only the PlatformIO README. Changes are verifi
 - Network work must not block `loop()`. A page starts a job (`startCitySearch`, `startApiKeyCheck`), a background task runs it, and the page polls its state from `onUpdate()`. While the state is `BUSY` the task owns the job's data.
 - To add a setting: add a tile and menu in `SettingsUI`, or a `KeyboardPage` plus a `SettingsLink` if it needs typing, and a function in `RobotControl.h`.
 
-Settings live in the NVS namespace `robot`: `ssid`, `pass`, `groq_key`, `city`, `city_lat`, `city_lon`, `tz_offset`, `alarm`, `clk_col`, `vol`, `sb_en`, `sb_wifi`, `sb_time`. `factoryReset()` clears it and the Wi-Fi driver's own copy of the network; the Reset tile and a 20 s hold on the touch sensor both call it.
+Settings live in the NVS namespace `robot`: `ssid`, `pass`, `groq_key`, `city`, `city_lat`, `city_lon`, `tz_offset`, `alarm`, `clk_col`, `clk_mode`, `vol`, `sb_en`, `sb_wifi`, `sb_time`. `factoryReset()` clears it and the Wi-Fi driver's own copy of the network; only the Reset tile calls it.
 
-The alarm is a minute of the day compared with the *displayed* time, which uses the weather city's UTC offset. While `alarmRinging` is set, `loop()` forces `ALARM_RINGING` after all other emotion logic.
+The alarm is a minute of the day compared with the *displayed* time, which uses the weather city's UTC offset. The alarm and a finished timer both call `startRinging()`. While `isRinging` is set, `loop()` forces `ALARM_RINGING` after all other emotion logic, and shows the face over an open page without closing it.
 
 ### Emotions
 
-`RobotEyes::currentEmotion` is what is showing; `baseEmotion` is what it returns to. In `loop()`, `hasEmotionOverride` marks a temporary emotion.
+`RobotEyes::currentEmotion` is what is showing; `baseEmotion` is what it returns to. In `loop()`, `hasEmotionOverride` marks a temporary emotion, and `restoreFace()` ends it.
 
-`emotionOverrideTimer` is a *start* time: the override ends when `millis() - emotionOverrideTimer > 2000`. Some callers store a future deadline instead (`millis() + 30000`). That underflows and ends the override immediately unless the touch sensor is held, so do not copy the pattern.
+From the wake word until a moment after the answer, `chatActive` is set and the face belongs to `llmTask`: touch, motion and timeouts in `loop()` must leave it alone. Only `loop()` changes `chatActive` and restores the face afterwards.
+
+`emotionOverrideTimer` is a *start* time: the override ends when `millis() - emotionOverrideTimer > 2000`. Never store a future deadline in it: that underflows and ends the override immediately.
 
 A new emotion has to be added in each of these places:
 - the `Emotion` enum, plus `setEmotion`, `update` and `draw`/`drawEye` in `RobotEyes`
