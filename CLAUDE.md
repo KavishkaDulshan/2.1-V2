@@ -25,6 +25,7 @@ There are no tests: `test/` holds only the PlatformIO README. Changes are verifi
 ## Build behaviour
 
 - The framework is `espidf, arduino`: ESP-IDF 4.4.7 with Arduino as a component. ESP-IDF APIs (legacy `driver/i2s.h`, `esp_http_client`) and Arduino libraries are mixed freely.
+- `lib_deps` names exact versions, the ones tested on the robot. With ranges, two checkouts silently built with different display libraries. Change a version on purpose and test it on the robot.
 - `src/` is compiled with `-Werror=format`, so a mismatched `Serial.printf` specifier fails the build.
 - Adding, removing or renaming a source file in `src/`, `include/` or `lib/`, or editing `platformio.ini`, makes PlatformIO wipe the build directory. The next build is a full rebuild.
 - Editing `platformio.ini` also makes the IDE's PlatformIO extension re-index in `.pio/build`. A build started at the same moment fails with `Permission denied`; wait for the indexing to finish and build again.
