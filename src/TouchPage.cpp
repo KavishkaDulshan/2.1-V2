@@ -5,12 +5,19 @@ static const int SWIPE_DISTANCE = 60;
 static const unsigned long RELEASE_DEBOUNCE_MS = 40; // Resistive panel drops out briefly mid-press
 
 void TouchPage::open(bool isTouched) {
+    _link = PageLink::NONE;
     _wantsToClose = false;
     _needsRedraw = true;
     _touching = false;
     _ignoreTouch = isTouched;
     _lastTouchMs = millis();
     onOpen();
+}
+
+PageLink TouchPage::takeLink() {
+    PageLink link = _link;
+    _link = PageLink::NONE;
+    return link;
 }
 
 bool TouchPage::isTap() const {

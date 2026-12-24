@@ -26,7 +26,7 @@ enum Emotion
 };
 
 // Over the lower right corner of the face, and at the same place on the clock
-void drawMenuButton(LGFX_Sprite *spr);
+void drawMenuButton(LGFX_Sprite *spr, int x = 206, int y = 97);
 
 class RobotEyes
 {

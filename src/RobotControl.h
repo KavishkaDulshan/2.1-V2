@@ -44,6 +44,7 @@ bool startCitySearch(const String& query); // Runs in weatherTask. False = still
 SearchState citySearchState();
 const std::vector<City>& cityResults();    // Valid while the state is DONE
 void setWeatherCity(const City& city);
+bool hasCity(); // False = nobody has chosen one yet. Reads the flash, like hasApiKey()
 
 // --- AI (Groq) key ---
 enum class KeyState { IDLE, BUSY, VALID, REJECTED, UNKNOWN }; // UNKNOWN = Groq gave no clear answer
@@ -54,6 +55,7 @@ void saveApiKey(const String& key);
 bool hasApiKey(); // Reads the flash, so do not call it in every loop
 
 // --- System ---
+void finishWelcome(); // Do not open the welcome guide at the next start
 void restartRobot();
 void factoryReset(); // Erases every saved setting, including Wi-Fi, and restarts
 

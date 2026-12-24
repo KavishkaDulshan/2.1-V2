@@ -21,6 +21,7 @@
 #include "WifiSetupUI.h"
 #include "CitySetupUI.h"
 #include "ApiKeyUI.h"
+#include "WelcomeUI.h"
 #include "GroqClient.h"
 #include "MultiNet.h"
 #include "SpeechDetector.h"
@@ -95,7 +96,8 @@ WifiSetupUI wifiSetupUI;
 SpeechDetector speechDetector;
 CitySetupUI citySetupUI;
 ApiKeyUI apiKeyUI;
-TouchPage* activePage = nullptr; // Settings or one of its setup pages, nullptr = none
+WelcomeUI welcomeUI;
+TouchPage* activePage = nullptr; // The menu, the welcome guide or one of the setup pages, nullptr = none
 
 // Display Setup
 class LGFX : public lgfx::LGFX_Device {
@@ -160,7 +162,7 @@ public:
 
 LGFX display;
 LGFX_Sprite sprite(&display);
-LGFX_Sprite pageSprite(&display); // Shared by Settings and its setup pages
+LGFX_Sprite pageSprite(&display); // Shared by all pages
 
 volatile bool keyword_wake_word = false;
 volatile bool keyword_cmd_sleep = false;
@@ -398,6 +400,10 @@ void setWeatherCity(const City& city) {
     xTaskNotifyGive(weatherTaskHandle);
 }
 
+bool hasCity() {
+    return preferences.isKey("city");
+}
+
 bool startApiKeyCheck(const String& key) {
     if (apiKeyCheck == KeyState::BUSY) return false;
     apiKeyToCheck = key;
@@ -416,6 +422,10 @@ void saveApiKey(const String& key) {
 
 bool hasApiKey() {
     return preferences.getString("groq_key", "").length() > 0;
+}
+
+void finishWelcome() {
+    if (preferences.getBool("welcome", true)) preferences.putBool("welcome", false);
 }
 
 void restartRobot() {
@@ -871,6 +881,7 @@ void setup() {
   wifiSetupUI.init(&pageSprite);
   citySetupUI.init(&pageSprite);
   apiKeyUI.init(&pageSprite);
+  welcomeUI.init(&pageSprite);
   if (savedSsid == "") {
       chatUI.addMessage("No Wi-Fi yet. Tap the menu button next to my eyes, then Wi-Fi.", false);
   }
@@ -881,6 +892,13 @@ void setup() {
   if (preferences.getBool("clk_mode", false)) {
       eyes.baseEmotion = CLOCK_MODE;
       eyes.setEmotion(CLOCK_MODE);
+  }
+
+  // The welcome guide belongs to a robot without Wi-Fi, and stays until it has been finished or skipped,
+  // also after a restart in the middle. A robot that was set up before the guide existed has no "welcome" entry
+  if (preferences.getBool("welcome", savedSsid == "")) {
+      if (!preferences.isKey("welcome")) preferences.putBool("welcome", true);
+      openPage(&welcomeUI, false);
   }
 
   Wire.begin(4, 5); // Initialize I2C for MPU6050
@@ -1476,18 +1494,25 @@ void loop() {
           wifiSetupUI.clearCredentials();
       }
 
-      switch (settingsUI.takeLink()) {
-          case SettingsLink::WIFI:    openPage(&wifiSetupUI, isScreenTouched); break;
-          case SettingsLink::WEATHER: openPage(&citySetupUI, isScreenTouched); break;
-          case SettingsLink::AI_KEY:  openPage(&apiKeyUI, isScreenTouched); break;
-          case SettingsLink::NONE:
+      static TouchPage* linkingPage = &settingsUI; // Comes back when a setup page closes
+      PageLink link = activePage->takeLink();
+      if (link == PageLink::WIFI || link == PageLink::WEATHER || link == PageLink::AI_KEY) linkingPage = activePage;
+      switch (link) {
+          case PageLink::WIFI:    openPage(&wifiSetupUI, isScreenTouched); break;
+          case PageLink::WEATHER: openPage(&citySetupUI, isScreenTouched); break;
+          case PageLink::AI_KEY:  openPage(&apiKeyUI, isScreenTouched); break;
+          case PageLink::WELCOME:
+              welcomeUI.restart();
+              openPage(&welcomeUI, isScreenTouched);
+              break;
+          case PageLink::NONE:
               if (!activePage->wantsToClose()) break;
-              if (activePage == &settingsUI) {
+              if (activePage == &settingsUI || activePage == &welcomeUI) {
                   activePage = nullptr;
                   display.fillScreen(TFT_BLACK);
                   chatUI.forceRedraw();
               } else {
-                  openPage(&settingsUI, isScreenTouched);
+                  openPage(linkingPage, isScreenTouched);
               }
               break;
       }

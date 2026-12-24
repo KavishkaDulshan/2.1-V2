@@ -16,14 +16,8 @@ enum MenuLevel {
     LEVEL_RESET
 };
 
-// Settings that need a keyboard have their own page, opened by the main loop
-enum class SettingsLink { NONE, WIFI, WEATHER, AI_KEY };
-
-// The robot's menu
+// The robot's menu. Settings that need a keyboard have their own page, opened with a PageLink
 class SettingsUI : public TouchPage {
-public:
-    SettingsLink takeLink();
-
 private:
     // A scrolling number wheel
     struct Drum {
@@ -41,7 +35,6 @@ private:
     MenuLevel _menu = LEVEL_GRID;
     unsigned long _menuOpenedMs = 0;
     bool _isDoubleTap = false; // This touch still belongs to the tap that opened the menu
-    SettingsLink _link = SettingsLink::NONE;
 
     Drum _drums[2];        // Timer: minutes. Alarm: hour and minute
     int _activeDrum = -1;  // Being dragged, -1 = none

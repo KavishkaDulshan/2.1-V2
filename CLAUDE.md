@@ -61,13 +61,15 @@ There are no tests: `test/` holds only the PlatformIO README. Changes are verifi
 
 ### Settings pages
 
-`SettingsUI` is the robot's only menu. It opens with the button drawn by `drawMenuButton()` or a swipe from either edge. It and the pages it links to all derive from `TouchPage`, which turns raw touches into taps and drags and redraws only when `_needsRedraw` is set. `KeyboardPage` adds the on-screen keyboard for `WifiSetupUI`, `CitySetupUI` and `ApiKeyUI`. `activePage` in `main.cpp` is the open page, and all of them share `pageSprite`. The fonts and colours of every screen are in `TouchPage.h`.
+`SettingsUI` is the robot's only menu. It opens with the button drawn by `drawMenuButton()` or a swipe from either edge. It and the pages it links to all derive from `TouchPage`, which turns raw touches into taps and drags and redraws only when `_needsRedraw` is set. `KeyboardPage` adds the on-screen keyboard for `WifiSetupUI`, `CitySetupUI` and `ApiKeyUI`. A page opens another one with `openLink()`; `loop()` does it, and returns to the linking page when a setup page closes. `activePage` in `main.cpp` is the open page, and all of them share `pageSprite`. The fonts and colours of every screen are in `TouchPage.h`.
 
 - Pages change the robot through the functions in `RobotControl.h`, implemented in `main.cpp`, which also save to NVS.
 - Network work must not block `loop()`. A page starts a job (`startCitySearch`, `startApiKeyCheck`), a background task runs it, and the page polls its state from `onUpdate()`. While the state is `BUSY` the task owns the job's data.
-- To add a setting: add a tile and menu in `SettingsUI`, or a `KeyboardPage` plus a `SettingsLink` if it needs typing, and a function in `RobotControl.h`.
+- To add a setting: add a tile and menu in `SettingsUI`, or a `KeyboardPage` plus a `PageLink` if it needs typing, and a function in `RobotControl.h`.
+- `WelcomeUI` is the guide for a new robot. It only links to the setup pages. `setup()` opens it while the NVS entry `welcome` is true, or when there is neither that entry nor a saved network.
+- `PhoneKeyServer` (used by `ApiKeyUI`) is an `esp_http_server` page where a phone can paste the AI key. It is plain HTTP, so it must only run while its QR code is on the screen, and its random path must not be logged. Its handlers run in the server's task and may only touch what `_mutex` protects. `CONFIG_HTTPD_MAX_REQ_HDR_LEN` is raised because phone browsers send more than the default 512 bytes of headers.
 
-Settings live in the NVS namespace `robot`: `ssid`, `pass`, `groq_key`, `city`, `city_lat`, `city_lon`, `tz_offset`, `alarm`, `alarm_rep`, `clk_col`, `clk_mode`, `vol`, `vibe`, `sb_en`, `sb_wifi`, `sb_time`. `factoryReset()` clears it and the Wi-Fi driver's own copy of the network; only the menu's System page calls it.
+Settings live in the NVS namespace `robot`: `ssid`, `pass`, `groq_key`, `city`, `city_lat`, `city_lon`, `tz_offset`, `alarm`, `alarm_rep`, `clk_col`, `clk_mode`, `vol`, `vibe`, `sb_en`, `sb_wifi`, `sb_time`, `welcome`. `factoryReset()` clears it and the Wi-Fi driver's own copy of the network; only the menu's System page calls it.
 
 The alarm is a minute of the day compared with the *displayed* time, which uses the weather city's UTC offset. A snoozing alarm is only kept in RAM. The alarm and a finished timer both call `startRinging()`. While `isRinging` is set, `loop()` forces `ALARM_RINGING` after all other emotion logic, and shows the face over an open page without closing it.
 

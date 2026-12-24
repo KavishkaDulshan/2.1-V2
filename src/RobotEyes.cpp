@@ -34,10 +34,10 @@ void RobotEyes::init()
   firework.active = false;
 }
 
-void drawMenuButton(LGFX_Sprite *spr)
+void drawMenuButton(LGFX_Sprite *spr, int x, int y)
 {
-  spr->fillRoundRect(206, 97, 32, 25, 6, 0x2965);
-  for (int i = 0; i < 3; i++) spr->fillRect(213, 102 + i * 6, 18, 3, TFT_WHITE);
+  spr->fillRoundRect(x, y, 32, 25, 6, 0x2965);
+  for (int i = 0; i < 3; i++) spr->fillRect(x + 7, y + 5 + i * 6, 18, 3, TFT_WHITE);
 }
 
 void RobotEyes::setEmotion(Emotion e)

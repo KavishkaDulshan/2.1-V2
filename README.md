@@ -1,6 +1,6 @@
 # ESP32-S3 Companion Robot (v2.1)
 
-This project runs a companion robot control system on an **ESP32-S3-N16R8** development board. It features animated robot eyes on a touchscreen, voice conversations, motion sensing (MPU6050), physical/haptic feedback (vibration motor and touch sensor) and background I2S audio monitoring. Everything is set up on the robot's own touchscreen, so no phone or computer is needed after flashing.
+This project runs a companion robot control system on an **ESP32-S3-N16R8** development board. It features animated robot eyes on a touchscreen, voice conversations, motion sensing (MPU6050), physical/haptic feedback (vibration motor and touch sensor) and background I2S audio monitoring. Everything is set up on the robot's own touchscreen, so no app or computer is needed after flashing.
 
 ---
 
@@ -31,7 +31,9 @@ This project runs a companion robot control system on an **ESP32-S3-N16R8** deve
 │   ├── RobotEyes.cpp            # Eye physics, UI overlays, & rendering logic
 │   ├── RobotEyes.h              # Eye structures and declarations
 │   ├── SettingsUI.cpp           # The menu on the touchscreen
+│   ├── WelcomeUI.cpp            # The guide for a new robot
 │   ├── WifiSetupUI.cpp          # Wi-Fi setup (also CitySetupUI, ApiKeyUI)
+│   ├── PhoneKeyServer.cpp       # The web page for pasting the AI key on a phone
 │   ├── MultiNet.cpp             # Keyword detection
 │   ├── SpeechDetector.cpp       # Notices when someone speaks, for hold and speak
 │   └── GroqClient.cpp           # Speech-to-text, chat and text-to-speech
@@ -55,7 +57,7 @@ Supported states include: `NEUTRAL`, `HAPPY`, `SAD`, `ANGRY`, `SLEEPY`, `ASLEEP`
 | Quick tap | Happy face |
 | Three quick taps | Playful face |
 | Hold and speak | Voice chat |
-| Hold and stay silent | After 2 seconds the robot purrs. Nothing is recorded or sent |
+| Hold and stay silent | After 2 seconds the robot purrs. Nothing is sent, and the sound is thrown away |
 | Touch while it sleeps | It wakes up |
 | Touch in guard mode | Warning |
 | Touch while it rings | The ringing stops |
@@ -74,14 +76,22 @@ Tap the button with three lines next to the eyes, or swipe in from the left or r
 | **Weather** | Searches for your city, which also sets the clock's time zone |
 | **Wi-Fi** | Connects the robot to a network |
 | **AI key** | Stores the Groq API key used for voice conversations |
-| **System** | Restarts the robot, or erases every setting |
+| **System** | Shows the welcome guide again, restarts the robot, or erases every setting |
 
 #### First-time setup
+A new robot starts with a short welcome guide that leads through these steps and explains how to talk to it. Every step can be skipped and done later in the menu.
+
 1. **Wi-Fi:** tap your network, type the password and tap **Join**. For a hidden network, tap **Other** and type its name first. Only WPA2/WPA3 and open networks are supported.
 2. **Weather:** type your city, tap **Search** and pick it from the list.
-3. **AI key:** type your key from [console.groq.com](https://console.groq.com). It is about 56 characters long and upper and lower case matter. The robot checks it with Groq before saving it.
+3. **AI key:** get a key from [console.groq.com](https://console.groq.com/keys). It is about 56 characters long, so pasting it on a phone is easier than typing it:
+   - **Use my phone:** scan the QR code with a phone on the same Wi-Fi as the robot, paste the key on the page that opens and tap **Send to the robot**.
+   - **Type it here:** use the robot's keyboard. Upper and lower case matter.
+
+   The robot checks the key with Groq before saving it.
 
 The on-screen keys are small, so a stylus or fingernail works best. A wrong password or a rejected key never replaces one that already works.
+
+**About the phone page:** the robot makes it itself, so it does not open over mobile data, and some guest networks block it. Its address is new every time and only the QR code shows it. The page closes when the key has been saved, when you leave the screen, or after 5 minutes. It is not encrypted, so the phone may call it "Not secure". Use it at home and not on a public Wi-Fi.
 
 ### 4. Weather & Clock Mode
 The robot has an animated full-screen clock with live weather.
@@ -94,7 +104,7 @@ The robot has an animated full-screen clock with live weather.
 - **Alarm:** the robot plays a tone, vibrates and shows a ringing bell for up to a minute. Tap **Snooze 10 min** to be reminded again, or **Stop** or the touch sensor to end it. The tone follows the volume, so at 0% it only vibrates. The alarm follows the time shown on the robot's clock, so it needs Wi-Fi after a restart to know the time.
 
 ### 6. Factory Reset
-Use **Erase all settings** under **System** in the menu. It asks first, then erases all settings, including Wi-Fi and the AI key.
+Use **Erase all settings** under **System** in the menu. It asks first, then erases all settings, including Wi-Fi and the AI key. The robot then starts with the welcome guide, like a new one.
 
 ---
 

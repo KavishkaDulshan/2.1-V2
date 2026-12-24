@@ -22,6 +22,9 @@ static const lgfx::IFont* const FONT_TEXT  = &fonts::FreeSans9pt7b;
 // Shortens text with ".." until it fits, in the font the sprite is using
 String fitText(LGFX_Sprite* sprite, String text, int maxWidth);
 
+// A page that wants another page opened names it here, and the main loop does it
+enum class PageLink { NONE, WIFI, WEATHER, AI_KEY, WELCOME };
+
 // Base for the full-screen settings pages. It turns raw touches into taps and
 // drags, redraws only when _needsRedraw is set, and has the shared drawing
 // helpers. Only one page is open at a time, so they all share one sprite.
@@ -36,6 +39,7 @@ public:
     void forceRedraw() { _needsRedraw = true; }
 
     bool wantsToClose() const { return _wantsToClose; }
+    PageLink takeLink();
 
 protected:
     enum { ROW_Y = 48, ROW_PITCH = 52, ROW_H = 46, ROWS_PER_PAGE = 4, BUTTON_Y = 264, BUTTON_H = 48 };
@@ -44,6 +48,7 @@ protected:
     bool _needsRedraw = true;
 
     void close() { _wantsToClose = true; }
+    void openLink(PageLink link) { _link = link; }
     bool isTap() const; // The current touch has not moved away from where it started
     int16_t touchX() const { return _lastTouchX; }
 
@@ -66,6 +71,7 @@ protected:
     static int rowAt(int16_t y); // -1 = none
 
 private:
+    PageLink _link = PageLink::NONE;
     bool _wantsToClose = false;
     bool _ignoreTouch = false;
     bool _touching = false;

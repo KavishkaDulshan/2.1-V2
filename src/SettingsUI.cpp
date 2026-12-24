@@ -87,14 +87,7 @@ bool SettingsUI::Drum::settle() {
 
 // ================= NAVIGATION =================
 
-SettingsLink SettingsUI::takeLink() {
-    SettingsLink link = _link;
-    _link = SettingsLink::NONE;
-    return link;
-}
-
 void SettingsUI::onOpen() {
-    _link = SettingsLink::NONE;
     _hasApiKey = hasApiKey();
     openMenu(LEVEL_GRID);
 }
@@ -215,9 +208,9 @@ void SettingsUI::handleGridTap(int16_t x, int16_t y) {
         case 1: openMenu(LEVEL_DISPLAY); break;
         case 2: openMenu(LEVEL_TIMER); break;
         case 3: openMenu(LEVEL_ALARM); break;
-        case 4: _link = SettingsLink::WEATHER; break;
-        case 5: _link = SettingsLink::WIFI; break;
-        case 6: _link = SettingsLink::AI_KEY; break;
+        case 4: openLink(PageLink::WEATHER); break;
+        case 5: openLink(PageLink::WIFI); break;
+        case 6: openLink(PageLink::AI_KEY); break;
         case 7: openMenu(LEVEL_SYSTEM); break;
     }
 }
@@ -264,8 +257,11 @@ void SettingsUI::handleAlarmTap(int16_t x, int16_t y) {
 }
 
 void SettingsUI::handleSystemTap(int16_t y) {
-    if (rowAt(y) == 0) openMenu(LEVEL_RESTART);
-    else if (rowAt(y) == 1) openMenu(LEVEL_RESET);
+    switch (rowAt(y)) {
+        case 0: openLink(PageLink::WELCOME); break;
+        case 1: openMenu(LEVEL_RESTART); break;
+        case 2: openMenu(LEVEL_RESET); break;
+    }
 }
 
 void SettingsUI::handleQuestionTap(int16_t y) {
@@ -317,7 +313,7 @@ void SettingsUI::drawGrid() {
     drawTile(4, "Weather", comma > 0 ? weatherCity.substring(0, comma) : weatherCity, COLOR_DIM);
     drawTile(5, "Wi-Fi", isOnline ? "Connected" : "Offline", isOnline ? COLOR_ON : COLOR_WARN);
     drawTile(6, "AI key", _hasApiKey ? "Saved" : "Missing", _hasApiKey ? COLOR_ON : COLOR_WARN);
-    drawTile(7, "System", "Restart", COLOR_DIM);
+    drawTile(7, "System", "Guide, reset", COLOR_DIM);
 }
 
 void SettingsUI::drawToggle(int row, const String& label, bool state) {
@@ -428,8 +424,9 @@ void SettingsUI::drawAlarmMenu() {
 
 void SettingsUI::drawSystemMenu() {
     drawHeader("System");
-    drawRow(0, "Restart", 200, COLOR_TILE);
-    drawRow(1, "Erase all settings", 200, COLOR_TILE);
+    drawRow(0, "Welcome guide", 200, COLOR_TILE);
+    drawRow(1, "Restart", 200, COLOR_TILE);
+    drawRow(2, "Erase all settings", 200, COLOR_TILE);
 }
 
 void SettingsUI::drawQuestion(const String& title, const String& question, const String& detail1, const String& detail2, const String& answer) {
