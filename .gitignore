@@ -27,3 +27,5 @@ sdkconfig.old
 # OS files
 .DS_Store
 Thumbs.db
+
+model trained dataset
