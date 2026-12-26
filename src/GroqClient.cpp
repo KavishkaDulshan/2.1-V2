@@ -6,6 +6,7 @@
 #include <driver/i2s.h>
 #include "ChatUI.h"
 #include "RobotEyes.h"
+#include "RobotVoice.h"
 
 extern Preferences preferences;
 extern ChatUI chatUI;
@@ -123,6 +124,23 @@ static volatile size_t tts_bytes_received = 0;
 
 static bool tts_i2s_ready = false;
 
+// Adds sound to the buffer, and waits for the playback task when it is full
+static void queueSound(const uint8_t* data, size_t len) {
+    while (len > 0) {
+        xSemaphoreTake(tts_stream_mutex, portMAX_DELAY);
+        size_t write_len = min(len, TTS_STREAM_BUF_SIZE - tts_stream_count);
+        for (size_t i = 0; i < write_len; i++) {
+            tts_stream_buf[tts_stream_write_ptr] = data[i];
+            tts_stream_write_ptr = (tts_stream_write_ptr + 1) % TTS_STREAM_BUF_SIZE;
+        }
+        tts_stream_count += write_len;
+        xSemaphoreGive(tts_stream_mutex);
+        len -= write_len;
+        data += write_len;
+        if (len > 0) vTaskDelay(pdMS_TO_TICKS(5));
+    }
+}
+
 // Event handler for binary TTS WAV response
 esp_err_t _tts_event_handler(esp_http_client_event_t *evt) {
     switch (evt->event_id) {
@@ -149,28 +167,7 @@ esp_err_t _tts_event_handler(esp_http_client_event_t *evt) {
                 }
                 
                 tts_bytes_received += len;
-
-                if (tts_stream_mutex) {
-                    while (len > 0) {
-                        xSemaphoreTake(tts_stream_mutex, portMAX_DELAY);
-                        size_t available_space = TTS_STREAM_BUF_SIZE - tts_stream_count;
-                        if (available_space > 0) {
-                            size_t write_len = min(len, available_space);
-                            for (size_t i = 0; i < write_len; i++) {
-                                tts_stream_buf[tts_stream_write_ptr] = data[i];
-                                tts_stream_write_ptr = (tts_stream_write_ptr + 1) % TTS_STREAM_BUF_SIZE;
-                            }
-                            tts_stream_count += write_len;
-                            len -= write_len;
-                            data += write_len;
-                        }
-                        xSemaphoreGive(tts_stream_mutex);
-                        
-                        if (len > 0) {
-                            vTaskDelay(pdMS_TO_TICKS(5)); // Backpressure: wait for playback task to consume
-                        }
-                    }
-                }
+                queueSound(data, len);
             }
             break;
         default:
@@ -480,7 +477,7 @@ String GroqClient::chatCompletion(const std::vector<ChatMessage>& history, const
 }
 
 // =========================================================================
-// --- TEXT-TO-SPEECH (Groq Orpheus via I2S_NUM_1 / MAX98357) ---
+// --- TEXT-TO-SPEECH (RobotVoice or Groq Orpheus, via I2S_NUM_1 / MAX98357) ---
 // =========================================================================
 
 void GroqClient::initSpeakerI2S() {
@@ -700,17 +697,36 @@ static bool fetchSpeech(esp_http_client_handle_t client, const String& text) {
     return false;
 }
 
+// Groq's voice, for a robot without its own voice in flash
+static void fetchAllSpeech(esp_http_client_handle_t client, const String& text) {
+    current_api_phase = PHASE_TTS;
+    esp_http_client_set_url(client, "https://api.groq.com/openai/v1/audio/speech");
+    esp_http_client_set_method(client, HTTP_METHOD_POST);
+
+    String authHeader = String("Bearer ") + preferences.getString("groq_key", "");
+    esp_http_client_set_header(client, "Authorization", authHeader.c_str());
+    esp_http_client_set_header(client, "Content-Type", "application/json");
+
+    // The next piece downloads while the one before is still playing
+    String rest = text;
+    rest.trim();
+    while (rest.length() > 0) {
+        size_t length = speechPieceLength(rest);
+        if (!fetchSpeech(client, rest.substring(0, length))) break;
+        rest = rest.substring(length);
+        rest.trim();
+    }
+}
+
+static void queueSamples(const int16_t* samples, size_t count) {
+    queueSound((const uint8_t*)samples, count * sizeof(int16_t));
+}
+
 void GroqClient::playTTS(const String& text) {
     if (text.length() == 0) return;
 
     initSpeakerI2S();
-
-    String apiKey = preferences.getString("groq_key", "");
-    if (apiKey.length() == 0) {
-        Serial.println("TTS: No API key found in Preferences.");
-        return;
-    }
-    Serial.println("TTS: Starting Groq Orpheus TTS for: " + text.substring(0, 40) + "...");
+    Serial.println("TTS: Speaking: " + text.substring(0, 40) + "...");
 
     if (!tts_stream_mutex) {
         tts_stream_mutex = xSemaphoreCreateMutex();
@@ -729,26 +745,20 @@ void GroqClient::playTTS(const String& text) {
     is_tts_playing = true;
 
     // Start background playback task!
-    xTaskCreatePinnedToCore(ttsPlaybackTask, "TTS_Play", 4096, NULL, 5, NULL, 1);
+    if (xTaskCreatePinnedToCore(ttsPlaybackTask, "TTS_Play", 6144, NULL, 5, NULL, 1) != pdPASS) {
+        Serial.println("ERR: No memory for the playback task");
+        tts_is_downloading = false;
+        is_tts_playing = false;
+        heap_caps_free(tts_stream_buf);
+        tts_stream_buf = nullptr;
+        return;
+    }
 
-    current_api_phase = PHASE_TTS;
-    if (persistent_client == NULL) GroqClient::init();
-
-    esp_http_client_set_url(persistent_client, "https://api.groq.com/openai/v1/audio/speech");
-    esp_http_client_set_method(persistent_client, HTTP_METHOD_POST);
-
-    String authHeader = String("Bearer ") + apiKey;
-    esp_http_client_set_header(persistent_client, "Authorization", authHeader.c_str());
-    esp_http_client_set_header(persistent_client, "Content-Type", "application/json");
-
-    // The next piece downloads while the one before is still playing
-    String rest = text;
-    rest.trim();
-    while (rest.length() > 0) {
-        size_t length = speechPieceLength(rest);
-        if (!fetchSpeech(persistent_client, rest.substring(0, length))) break;
-        rest = rest.substring(length);
-        rest.trim();
+    if (isRobotVoiceReady()) {
+        robotVoiceSpeak(text, queueSamples);
+    } else {
+        if (persistent_client == NULL) GroqClient::init();
+        fetchAllSpeech(persistent_client, text);
     }
 
     tts_is_downloading = false; // Signal playback task to drain and exit

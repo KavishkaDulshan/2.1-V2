@@ -23,6 +23,7 @@
 #include "ApiKeyUI.h"
 #include "WelcomeUI.h"
 #include "GroqClient.h"
+#include "RobotVoice.h"
 #include "MultiNet.h"
 #include "SpeechDetector.h"
 
@@ -510,6 +511,12 @@ static bool hasWords(const String& text) {
     return false;
 }
 
+// Only the robot's own voice can speak without Wi-Fi and an AI key
+static void sayWithoutInternet(const String& text) {
+    chatUI.addMessage(text, false);
+    if (isRobotVoiceReady()) GroqClient::playTTS(text);
+}
+
 // --- LLM Background Task ---
 void llmTask(void *pvParameters) {
     while (true) {
@@ -535,13 +542,13 @@ void llmTask(void *pvParameters) {
                 if (apiKey.length() == 0) {
                     Serial.println("🧠 llmTask: Aborting. No API Key set!");
                     eyes.setEmotion(SAD);
-                    chatUI.addMessage("Please add your AI key. It is in the menu.", false);
-                    lingerMs = 5000; // Not spoken, so leave time to read it
+                    sayWithoutInternet("Please add your AI key. It is in the menu.");
+                    lingerMs = 5000; // It may not be spoken, so leave time to read it
                     // FIX: Do not 'continue' here, otherwise it skips vTaskDelay!
                     // Instead, just skip the rest of the processing for this block.
                 } else if (WiFi.status() != WL_CONNECTED) {
                     eyes.setEmotion(SAD);
-                    chatUI.addMessage("I need Wi-Fi to answer, and I am not connected.", false);
+                    sayWithoutInternet("I need Wi-Fi to answer, and I am not connected.");
                     lingerMs = 5000;
                 } else {
 
@@ -941,14 +948,16 @@ void setup() {
   if (!multiNetStart()) {
       chatUI.addMessage("My voice model is missing, so I cannot hear keywords.", false);
   }
+  robotVoiceStart(); // Without it the robot uses Groq's voice
   if (!speechDetector.init()) Serial.println("❌ ERR: No memory for the speech detector!");
   xTaskCreatePinnedToCore(i2sReadTask, "I2SRead", 6144, NULL, 5, &i2sTaskHandle, 0);
   
   // Start Weather Task
   xTaskCreatePinnedToCore(weatherTask, "WeatherTask", 8192, NULL, 1, &weatherTaskHandle, 1);
   
-  // Start LLM Task with higher priority to prevent starvation from loop()
-  xTaskCreatePinnedToCore(llmTask, "LLMTask", 28672, NULL, 2, NULL, 1);
+  // On core 0, because making speech needs half of a core and loop() draws the face on core 1.
+  // MultiNet does not listen while this task works
+  xTaskCreatePinnedToCore(llmTask, "LLMTask", 28672, NULL, 2, NULL, 0);
   
   lastInteractionTime = millis();
 }

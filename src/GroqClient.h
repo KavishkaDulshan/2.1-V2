@@ -18,8 +18,8 @@ public:
     // Send conversation history and live system context to Llama 3 and get a conversational response
     static String chatCompletion(const std::vector<ChatMessage>& history, const String& systemContext);
 
-    // Convert text to speech using Groq Orpheus and play via MAX98357 on I2S_NUM_1.
-    // Returns when everything has been spoken. Long text is sent in several requests.
+    // Speak the text with the robot's own voice (RobotVoice), or with Groq Orpheus if that is not in flash.
+    // Plays via MAX98357 on I2S_NUM_1. Returns when everything has been spoken.
     static void playTTS(const String& text);
 
     // Play a very short 30ms test tone to preview the volume immediately without blocking

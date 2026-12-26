@@ -15,7 +15,7 @@ If `pio` is not on PATH, use `& "$env:USERPROFILE\.platformio\penv\Scripts\pio.e
 ```
 pio run                       # build (only env: esp32s3_n16r8)
 pio run -t upload             # build and flash
-pio run -t upload_voice_model # write the keyword model to the 'voice' partition (once per board)
+pio run -t upload_voice_model # write the keyword model and the robot's own voice (once per board)
 pio device monitor            # serial, 115200 baud
 pio run -t menuconfig         # edit sdkconfig.esp32s3_n16r8
 ```
@@ -30,7 +30,7 @@ There are no tests: `test/` holds only the PlatformIO README. Changes are verifi
 - Adding, removing or renaming a source file in `src/`, `include/` or `lib/`, or editing `platformio.ini`, makes PlatformIO wipe the build directory. The next build is a full rebuild.
 - Editing `platformio.ini` also makes the IDE's PlatformIO extension re-index in `.pio/build`. A build started at the same moment fails with `Permission denied`; wait for the indexing to finish and build again.
 - `sdkconfig.defaults` only seeds `sdkconfig.esp32s3_n16r8`. Existing values in the generated file win, so change them with menuconfig or delete the generated file. After changing a cache size, run `pio run -t clean`: PlatformIO keeps the old `memory.ld`, and the robot then restarts in a loop. Bluetooth is disabled in both. `sdkconfig.4d_systems_*` is left over from an earlier board.
-- `partitions.csv` has a single 3 MB `factory` app slot and no OTA slots. The `voice` partition (3 MB at 0x800000) holds the keyword model, which a normal upload does not write. The 4 MB `model` partition is not used by this firmware; on the original robot it still holds an old radio sketch, so do not overwrite it without asking.
+- `partitions.csv` has a single 3 MB `factory` app slot and no OTA slots. The `voice` partition (3 MB at 0x800000) holds the keyword model and `speech` (2.5 MB at 0xB00000) the robot's own voice. A normal upload writes neither. The 4 MB `model` partition is not used by this firmware; on the original robot it still holds an old radio sketch, so do not overwrite it without asking.
 
 ## Firmware architecture
 
@@ -40,7 +40,7 @@ There are no tests: `test/` holds only the PlatformIO README. Changes are verifi
 | :--- | :--- | :--- |
 | `i2sReadTask` | 0 / 5 | Mic (I2S0, 16 kHz) into MultiNet's stream buffer, `SpeechDetector` and, while recording, the PSRAM LLM buffer |
 | `multiNetTask` | 0 / 4 | Espressif MultiNet7 on 32 ms slices, all the time; sets `keyword_*` flags |
-| `llmTask` | 1 / 2 | Groq speech-to-text, chat, then text-to-speech; also checks a newly typed API key |
+| `llmTask` | 0 / 2 | Groq speech-to-text and chat, then speaks the answer; also checks a newly typed API key |
 | `weatherTask` | 1 / 1 | OpenWeatherMap poll and city search; woken early with `xTaskNotifyGive` |
 | `loop()` | 1 / 1 | Wi-Fi, sensors, emotions, timer, alarm, haptics, touch and all drawing |
 
@@ -50,7 +50,9 @@ There are no tests: `test/` holds only the PlatformIO README. Changes are verifi
 
 **Keywords (`MultiNet.cpp`).** Phrases are text plus phonemes in the `PHRASES` table, with several pronunciations per id; `tool/multinet_g2p.py` in ESP-SR makes the phonemes. No training is needed. `keywordsPaused()` in `main.cpp` stops detection while the robot thinks or speaks, and while it records after the wake word. MultiNet stops after 10 s without a phrase and must be cleared, which loses a phrase that is being spoken, so `multiNetTask` lets it hear the last 2 s again. Calling `clean()` at any other moment inside a phrase loses it too. Sound goes into the stream buffer as whole blocks or not at all: a partly written block can split a sample, and everything after it is noise. ESP-SR must stay at 1.9.2: it is the last version for ESP-IDF 4.4, `setCutOff()` writes to a field inside the model because the library's own function is broken, and `lib_fix/` replaces two library objects that leak and crash (they allocate from `mn_pool.c` instead).
 
-**GroqClient.** One persistent HTTPS client serves all three phases and dispatches events on `current_api_phase`, so requests must not overlap; make them only from `llmTask`. `checkApiKey` uses its own short-lived client, but closes the persistent connection first because TLS buffers come from internal RAM. Chat replies stream over SSE and must begin with an `[EMOTION]` tag, which the stream handler strips and applies to the face. Failures come back as sentinel strings such as `[RATE_LIMITED]` and `[API_ERROR]`. Speech plays on I2S1 through a MAX98357 (BCLK 40, WS 41, DOUT 42). Groq speaks at most 200 characters per request, so `playTTS` sends longer text in pieces; each piece downloads while the one before plays. The alarm tone (`startRinging`) uses the same output and waits while the robot speaks.
+**Own voice (`RobotVoice.cpp`).** The robot makes its speech itself, so speaking has no daily limit and needs no internet. `Pronouncer` turns text into phonemes: a dictionary first, then word endings, then spelling rules for words the dictionary does not have. `lib/NanoVoice` (sanoTTS nano, 24 kHz) turns the phonemes into sound. All its data is in `speech_data/speech.dat`, which `scripts/make_speech_data.py` makes; to correct how a word sounds, add it to `EXTRA` there, make the file again and run `upload_voice_model`. The weights are copied to PSRAM and the vector instructions read them there, so the voice needs almost no internal RAM. Making 1 s of speech takes 0.6 to 0.7 s of one core. That is why `llmTask` runs on core 0: on core 1 it would slow the face down, and MultiNet, the other heavy user of core 0, is paused while the robot thinks and speaks. `robotVoiceStart()` maps flash, which is not allowed from a task whose stack is in PSRAM. Without data in the `speech` partition the robot uses Groq's voice.
+
+**GroqClient.** One persistent HTTPS client serves all three phases and dispatches events on `current_api_phase`, so requests must not overlap; make them only from `llmTask`. `checkApiKey` uses its own short-lived client, but closes the persistent connection first because TLS buffers come from internal RAM. Chat replies stream over SSE and must begin with an `[EMOTION]` tag, which the stream handler strips and applies to the face. Failures come back as sentinel strings such as `[RATE_LIMITED]` and `[API_ERROR]`. `playTTS` plays speech on I2S1 through a MAX98357 (BCLK 40, WS 41, DOUT 42) while the rest is still being made or downloaded. Groq's voice, the backup, speaks at most 200 characters per request, so `fetchAllSpeech` sends longer text in pieces. The alarm tone (`startRinging`) uses the same output and waits while the robot speaks.
 
 **Shared state is locked.** `llmTask` and `weatherTask` change `eyes` and `chatUI` while `loop()` draws them. `ChatUI` locks itself. `RobotEyes::update`, `draw` and `setEmotion` do too, but hold `eyes.mutex` around the String members (`timeString`, `weatherIcon`, `weatherCondition`) and around `weatherCity`.
 
@@ -95,5 +97,6 @@ A new emotion has to be added in each of these places:
 ## Other directories
 
 - `lib_fix/` holds the patched ESP-SR objects and the script that makes them. `scripts/voice_model.py` adds the `upload_voice_model` target.
+- `lib/NanoVoice/` is third-party MIT code with small changes. The rest of its repository is GPL-3.0, so take only files with an MIT notice from there. `speech_data/` has the packed voice data, where it comes from and its licences.
 - `animations/*.ino` and `original/main.ino` are reference sketches and are not built.
 - `scripts/png_to_rgb565.py <in.png> <var_name> <out.h>` converts an image to a 32x32 RGB565 header and needs Pillow. The `icon_*.h` and `wifi_icons.h` headers in `src/` are not currently included anywhere.

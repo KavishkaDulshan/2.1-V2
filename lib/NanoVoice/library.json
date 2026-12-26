@@ -1,0 +1,11 @@
+{
+  "name": "NanoVoice",
+  "version": "1.0.0",
+  "description": "sanoTTS nano, a small neural voice, for the ESP32-S3",
+  "license": "MIT",
+  "frameworks": "*",
+  "platforms": "espressif32",
+  "build": {
+    "flags": ["-O2", "-w", "-fno-gcse", "-DNANO_FRAME_CHUNK=64"]
+  }
+}

@@ -16,6 +16,21 @@ What the tests on the robot showed:
 - **Web server:** ESP-IDF's server keeps its port occupied until a restart if it finds no memory for its task. The robot now checks the memory first.
 - **Welcome guide:** it opened on a robot without Wi-Fi, came back after a restart in the middle, and stayed away once finished.
 
+**The robot's own voice, 26 December 2026.** Groq's free plan allows so little speech a day that the robot fell silent. It now makes its speech itself with sanoTTS nano (branch `feat/robot-voice`), and Groq's voice is only the backup. Measured on the robot with the microphone switched off and the same three questions, spoken by a computer voice:
+
+| From the end of the question, in seconds | Own voice | Groq's voice |
+| :--- | ---: | ---: |
+| Noticing that the person stopped speaking | 1.2 | 1.3 |
+| Speech to text (Groq) | 2.0 | 1.8 |
+| Thinking (Groq) | 0.7 | 0.9 |
+| First sound of the voice | 0.3 | 0.5 |
+| **Total until the robot speaks** | **4.3** | **4.4** |
+
+- **What it fixes:** the daily limit on speech, and speaking without Wi-Fi or an AI key. It hardly makes answers faster, because most of the wait comes before the voice (item 24).
+- **Quality:** a speech recognition program understood every word of 24 test sentences. The robot makes the same sound as the PC version, apart from rounding.
+- **Load:** 1 s of speech takes 0.6 to 0.7 s to make while the face keeps moving at 37 to 46 pictures a second. At least 0.2 s of sound was always in reserve, so there were no gaps in up to 19 s of speech. It uses almost no internal RAM and 0.5 MB of PSRAM.
+- **Stack of the playback task:** it overflowed once in a test build with extra measurements. It was nearly full, so it is now 6 KB instead of 4 KB.
+
 ![Screens drawn on a PC by the robot's own code](robot_screens_now.png)
 
 ## How this was checked
@@ -84,13 +99,13 @@ Decided: the backlight is wired to 3.3 V and there is no battery, so the brightn
 | 23e, done | The clock colours are plain squares without names. | Show the name of the chosen colour. Keep using words next to colours, as the status texts already do. |
 | 23f, done | Alerts use only vibration or only a picture. | Sound, vibration and picture together, each can be switched off. |
 | 23g | Only 24-hour time and Celsius. | Add 12-hour time and Fahrenheit. |
-| 23h | Default volume is 100%, which amplifies speech 4 times and cuts off everything above a quarter of full scale. [code] | Check by ear on the robot, then set a clean maximum. |
+| 23h | Default volume is 100%, which amplifies speech 4 times and cuts off everything above a quarter of full scale. [code] | Check by ear on the robot, then set a clean maximum. The robot's own voice is as loud as Groq's. At 100% about 4% of its loudest samples are cut off, at 50% almost none (calculated). |
 
 ## Stage 4: Faster and lighter
 
 | # | Today | Better |
 | :-- | :--- | :--- |
-| 24 | From letting go to the first word takes about 6 to 8 s: about 4 s to write down the words, 1 to 2 s to think, 1 to 2 s to start speaking. The first part comes from a single log. | Connect to Groq while the person is still talking, and speak the first sentence while the rest is still arriving. |
+| 24 | From the end of the question to the first word takes 3.2 to 5.8 s, on average 4.3 s (measured, see the table above). The first question after a pause is the slowest: writing down the words then takes 3.2 to 3.6 s instead of 1.1 to 2.3 s. | Connect to Groq while the person is still talking, send the sound while it is recorded, and notice the end of the question sooner. |
 | 25 | The face is redrawn and sent 44 times a second. When idle, 41% of the pictures are identical to the one before, and only 10% of the rows need sending. Sending takes about 12 of the 23 ms per picture (calculated). | Send only the rows that changed. When idle this could save up to about half of the time per picture. |
 | 26 | The clock redraws the whole screen all the time, about 31 ms of sending per picture (calculated). | Redraw 5 to 10 times a second. |
 | 27 | The Control Center reads the AI key from flash in every loop. (It also redrew in every loop; that was fixed with Stage 1.) | **Done** with item 14. |

@@ -36,7 +36,11 @@ This project runs a companion robot control system on an **ESP32-S3-N16R8** deve
 │   ├── PhoneKeyServer.cpp       # The web page for pasting the AI key on a phone
 │   ├── MultiNet.cpp             # Keyword detection
 │   ├── SpeechDetector.cpp       # Notices when someone speaks, for hold and speak
-│   └── GroqClient.cpp           # Speech-to-text, chat and text-to-speech
+│   ├── RobotVoice.cpp           # The robot's own voice
+│   ├── Pronouncer.cpp           # Turns text into the sounds of the voice
+│   └── GroqClient.cpp           # Speech-to-text and chat
+├── lib/NanoVoice/               # The engine of the robot's voice
+├── speech_data/                 # The data of the robot's voice
 ├── lib_fix/                     # Fixes for Espressif's speech library
 └── README.md                    # Project documentation
 ```
@@ -63,6 +67,8 @@ Supported states include: `NEUTRAL`, `HAPPY`, `SAD`, `ANGRY`, `SLEEPY`, `ASLEEP`
 | Touch while it rings | The ringing stops |
 
 Someone else talking close to the robot while you hold the sensor can start a chat by mistake.
+
+The robot understands you and thinks of answers with Groq, which needs Wi-Fi and an AI key. It makes its voice itself, so speaking has no daily limit. See [The Robot's Voice](#the-robots-voice).
 
 ### 3. The Menu
 Tap the button with three lines next to the eyes, or swipe in from the left or right edge. Settings are saved on the robot and survive a restart, except a running timer and a snoozing alarm.
@@ -139,20 +145,33 @@ The robot listens for three phrases with **MultiNet7**, a speech model from Espr
 Detection pauses while the robot records a question, thinks or speaks, so it does not react to its own voice.
 
 ### Installing the voice model
-The model has its own flash partition (`voice` in `partitions.csv`). A new board needs both commands, in this order. After that, only the first one is needed for new firmware.
+The model has its own flash partition (`voice` in `partitions.csv`), and so has the robot's own voice (`speech`). A new board needs both commands, in this order. After that, only the first one is needed for new firmware.
 
 ```
 pio run -t upload
 pio run -t upload_voice_model
 ```
 
-Without the model, the robot works but shows "My voice model is missing, so I cannot hear keywords."
+Without the model, the robot works but shows "My voice model is missing, so I cannot hear keywords." Without its own voice, it speaks with Groq's, which has a small daily limit on the free plan.
 
 ### Adding a phrase
 1. Get the phonemes with `tool/multinet_g2p.py` from ESP-SR (`managed_components/espressif__esp-sr` after a build).
 2. Add a line to `PHRASES` in `src/MultiNet.cpp`, and handle its id in `onPhrase()`.
 
 ESP-SR must stay at version 1.9.2. It is the last one for ESP-IDF 4.4, and `lib_fix/` contains fixes that only fit this version.
+
+---
+
+## The Robot's Voice
+
+The voice runs on the ESP32-S3 itself. It is **sanoTTS nano**, a neural voice with about 295,000 parameters, together with a dictionary and spelling rules for English.
+
+**If the robot says a word wrong:** add the word and its sounds to `EXTRA` in `scripts/make_speech_data.py`, make `speech.dat` again as described in [speech_data/README.md](speech_data/README.md), and run `pio run -t upload_voice_model`.
+
+| Part | From | Licence |
+| :--- | :--- | :--- |
+| Voice and engine (`lib/NanoVoice`) | [sanoTTS](https://github.com/Ampixa/sanoTTS) by Ampixa | MIT |
+| Dictionary (in `speech_data/speech.dat`) | [misaki](https://github.com/hexgrad/misaki) by hexgrad | Apache-2.0 |
 
 ---
 
