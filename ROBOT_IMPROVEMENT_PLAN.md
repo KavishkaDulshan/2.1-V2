@@ -31,7 +31,7 @@ What the tests on the robot showed:
 - **Load:** 1 s of speech takes 0.6 to 0.7 s to make while the face keeps moving at 37 to 46 pictures a second. At least 0.2 s of sound was always in reserve, so there were no gaps in up to 19 s of speech. It uses almost no internal RAM and 0.5 MB of PSRAM.
 - **Stack of the playback task:** it overflowed once in a test build with extra measurements. It was nearly full, so it is now 6 KB instead of 4 KB.
 
-**Faster answers, 27 December 2026** (item 24). The robot now sends the question while it is still being spoken, and asks for the text at the first short pause. Measured on the robot with the microphone switched off and questions spoken by a computer voice:
+**Faster answers, 27 December 2026** (item 24). The robot now sends the question while it is still being spoken, and asks for the text at the first short pause. The owner checked it by hand, and it is merged into `main` (commit `a8c3995`). Measured on the robot with the microphone switched off and questions spoken by a computer voice:
 
 | From the end of the question to the first word, in seconds | Before | Now |
 | :--- | ---: | ---: |
