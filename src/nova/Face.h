@@ -31,7 +31,10 @@ public:
     ExpressionId expression() const { return _id; }
 
     void blink();
-    void lookAt(float x, float y); // -1 to 1. The eyes stay there for a moment
+    void lookAt(float x, float y, float seconds = 0); // -1 to 1. How long the eyes stay there, 0 = as they like
+    void kick(float speed);     // Throws the face up or down, pixels a second, negative = up
+    void setVoice(float level); // 0 to 1. The eyes move with whoever is speaking
+    void setEnergy(float energy) { _energy = energy; } // 0 to 1. Tired eyes look around less often
     void setTilt(float x, float y); // Pixels
     void setPokedEye(int side); // -1 = left, 1 = right, 0 = none
     void update(float seconds); // Since the last call
@@ -59,6 +62,9 @@ private:
     float _tiltX = 0, _tiltY = 0, _targetTiltX = 0, _targetTiltY = 0;
     int _pokedSide = 0;
     float _poke[2] = {0, 0};
+    float _jump = 0, _jumpSpeed = 0;
+    float _voice = 0, _targetVoice = 0;
+    float _energy = 1;
 
     static EyeShape still();
     void step(float dt);

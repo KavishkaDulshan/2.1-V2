@@ -15,9 +15,12 @@ bool isVibrationOn();
 
 // --- Display ---
 enum class Theme { CLASSIC, NEW };
+enum class Liveliness : uint8_t { CALM, NORMAL, PLAYFUL }; // CALM: only answers to people
 
 void setTheme(Theme theme);
 Theme getTheme();
+void setLiveliness(Liveliness liveliness); // Only the New theme has it
+Liveliness getLiveliness();
 void setClockMode(bool enabled);
 void setClockColor(uint16_t color); // RGB565
 void setStatusBar(bool enabled, bool showWifi, bool showTime);

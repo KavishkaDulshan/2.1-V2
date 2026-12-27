@@ -6,6 +6,7 @@ static const float EYE_W = 72, EYE_H = 86, EYE_GAP = 30;
 static const float CLOSED_H = 12; // A closed eye is a line this thick
 
 static const float STIFFNESS = 320, DAMPING = 24; // Overshoots a little
+static const float JUMP_STIFFNESS = 420, JUMP_DAMPING = 22;
 static const float LONGEST_STEP = 0.02f;          // Longer ones make the springs unsteady
 
 // A blink closes fast and opens slowly, which people find the most natural
@@ -60,11 +61,19 @@ void Face::blink() {
     if (_blink < 0) _blink = 0;
 }
 
-void Face::lookAt(float x, float y) {
+void Face::lookAt(float x, float y, float seconds) {
     if (fabsf(x - _targetX) > 0.7f && _goal.canBlink) blink(); // As people do when their eyes move far
     _targetX = constrain(x, -1.0f, 1.0f);
     _targetY = constrain(y, -1.0f, 1.0f);
-    _nextLook = randomFloat(0.8f, 3.4f);
+    _nextLook = seconds > 0 ? seconds : randomFloat(0.8f, 3.4f) * (1.8f - 0.8f * _energy);
+}
+
+void Face::kick(float speed) {
+    _jumpSpeed = speed;
+}
+
+void Face::setVoice(float level) {
+    _targetVoice = constrain(level, 0.0f, 1.0f);
 }
 
 void Face::setTilt(float x, float y) {
@@ -112,6 +121,10 @@ void Face::step(float dt) {
     _tiltX = approach(_tiltX, _targetTiltX, 7, dt);
     _tiltY = approach(_tiltY, _targetTiltY, 7, dt);
     moveGaze(dt);
+
+    _jumpSpeed += (-_jump * JUMP_STIFFNESS - _jumpSpeed * JUMP_DAMPING) * dt;
+    _jump += _jumpSpeed * dt;
+    _voice = approach(_voice, _targetVoice, _targetVoice > _voice ? 30 : 12, dt);
 
     if (_blink >= 0) {
         _blink += dt / _goal.blinkTime;
@@ -199,7 +212,7 @@ FacePose Face::pose() const {
     pose.angle = _angle + m.angle;
     pose.scale = m.scale;
     pose.x = m.x + _tiltX;
-    pose.y = m.y + _tiltY;
+    pose.y = m.y + _tiltY + _jump - 4 * _voice;
     for (int k = 0; k < 3; k++) {
         pose.color.outer[k] = (uint8_t)constrain(_color[k], 0.0f, 255.0f);
         pose.color.core[k] = (uint8_t)constrain(_color[k + 3], 0.0f, 255.0f);
@@ -210,7 +223,7 @@ FacePose Face::pose() const {
         const EyeShape& now = _now[i];
         EyePose& eye = pose.eyes[i];
         int side = i == 0 ? -1 : 1;
-        float full = EYE_H * now.sy * (1 + 0.09f * _gazeX * side); // The eye on the side it looks to is a little larger
+        float full = EYE_H * now.sy * (1 + 0.12f * _voice) * (1 + 0.09f * _gazeX * side); // The eye on the side it looks to is a little larger
         float open = constrain(now.open, 0.0f, 1.0f) * lids * (1 - _poke[i]);
 
         eye.w = EYE_W * now.sx;

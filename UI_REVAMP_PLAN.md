@@ -1,6 +1,6 @@
 # Plan: a new look for the robot
 
-27 December 2026. Stage 1 is finished, see section 9.
+27 December 2026. Stage 1 is finished and stage 2 is ready to try, see section 9.
 
 **Try it first:** open [ui_preview/index.html](ui_preview/index.html) in a browser. It shows the new eyes, reactions and screens, with as many dots as the robot's real screen.
 
@@ -141,7 +141,7 @@ Quiet mode means dark eyes, no vibration and no sound except the alarm.
 ## 7. How Classic stays exactly as it is
 
 - `RobotEyes`, `ChatUI`, `ClockUI`, `Animations` and `WarningAnimation` are not edited at all.
-- Its reactions move out of `loop()` into a file of their own, without changing what they do.
+- Its reactions stay in `loop()`, where they are. The first plan was to move them into a file of their own. Stage 2 leaves them alone instead: the new reactions only watch the robot's state and never change it, so they cannot change Classic.
 - The one visible change is a **Theme** button on Classic's Display page. Without it there would be no way back to the new theme.
 - **Proof:** the robot's own screen code already runs on the PC. After every stage, 60 Classic screens are drawn with the old and the new code and compared dot by dot. On the robot, the touch and keyword tests from the earlier work are repeated with Classic switched on.
 
@@ -151,16 +151,16 @@ Quiet mode means dark eyes, no vibration and no sound except the alarm.
 
 | File | Job |
 | :--- | :--- |
-| `Theme.h` | What `loop()` needs from a theme: `update()`, `draw()`, `onEvent()`, `onTouch()` |
-| `ClassicTheme.cpp` | Today's routing and emotion logic, moved out of `loop()` |
+| `main.cpp` | Still has the logic of both themes: chat, guard mode, sleep, ringing |
 | `nova/Face.cpp` | The 13 numbers per eye, springs, gaze, blinks. No drawing |
 | `nova/FaceRenderer.cpp` | Draws the eyes and sends only what changed |
 | `nova/Expressions.h` | The table of expressions |
-| `nova/Behaviour.cpp` | Events, scenes, mood, priorities |
+| `nova/Behaviour.cpp` | Watches the robot, and decides expression, scene, gaze and vibration. Also mood and priorities |
+| `nova/Scenes.h` | The table of scenes, two or more for each event |
 | `nova/Screens*.cpp` | Face, chat, panel, clock, weather, timer, ringing, settings |
 
 - `eyes` stays the shared state for emotion, time and weather, because `llmTask`, `weatherTask` and `GroqClient` write to it. The new theme only reads it, under `eyes.mutex`. The 11 emotion tags in the prompt stay the same.
-- `loop()` turns the sensors into events (`TAP`, `PET`, `PICKED_UP`, `SHAKEN`, `LOUD_NOISE`, `VOICE_NEAR`, ...). `keyword_loud_noise` is already set in every mode, only its use is limited to guard mode.
+- `loop()` gives `Behaviour` what the robot senses (`Senses`), and `Behaviour` finds the events in it: taps, petting, being picked up or shaken. `loop()` reports noise, the robot's name, touches of the screen and a lost Wi-Fi directly.
 - Recording, ringing, timer, alarm, Wi-Fi and page jobs stay in `loop()`, shared by both themes. `chatActive` keeps its meaning.
 - The setup pages (`WifiSetupUI`, `CitySetupUI`, `ApiKeyUI`, `WelcomeUI`, `KeyboardPage`) keep their logic. Their colours and fonts move from constants in `TouchPage.h` into a style that each theme supplies. With Classic's style the pictures must be identical.
 - New NVS entries: `theme`, `eye_col`, `lively`, `quiet`, `quiet_from`, `quiet_to`, `h12`, `unit_f`, `face_time`.
@@ -203,10 +203,12 @@ Each stage is built on its own git branch, tested on the robot by me, and then t
 | Stage | What you get | How it is checked |
 | :--- | :--- | :--- |
 | **1. Eyes** (finished) | Theme switch, the new eyes with all expressions, blinks and gaze. Chat and menus still look like Classic | Pictures a second, memory, 60 Classic screens identical |
-| **2. Reactions** | All reactions, mood, liveliness, listening, thinking and speaking eyes | Each event triggered by software, then by hand. No petting that turns into a chat |
+| **2. Reactions** (ready to try) | All reactions, mood, liveliness, listening, thinking and speaking eyes | Each event triggered by software, then by hand. No petting that turns into a chat |
 | **3. Daily screens** | Quick panel, chat, clock, weather, timer, ringing, quiet mode | Simulated touches on every button, alarm and timer over an open screen |
 | **4. Settings** | New settings and new colours for Wi-Fi, city, AI key, keyboard and welcome guide | The same tests as when those pages were built |
 | **5. Finish** | Fine-tuning, long test, updated guides, New becomes the normal theme | Several hours without a restart or lost memory |
+
+Until stage 4, **Liveliness** is on the Display page of the menu while the New theme is on.
 
 Classic works at every stage, so there is always a way back.
 
@@ -218,7 +220,7 @@ Classic works at every stage, so there is always a way back.
 | Drawing smooth eyes is too slow | Solved in stage 1, see section 8 |
 | Dark blue looks grey on this display, because its light is always fully on | Compare with black in stage 1 |
 | Too little fast memory for chat and TLS | Measured in every stage during a real chat |
-| Classic breaks while its logic is moved | The comparison in section 7, before anything else is built |
+| Classic breaks while New is built | Its logic stays where it is, and the comparison in section 7 runs after every stage |
 | Too many reactions become annoying | Liveliness setting, pauses between scenes, no sounds without a touch |
 
 ## 11. Your decisions

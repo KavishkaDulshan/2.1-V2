@@ -15,6 +15,7 @@ static const vad_mode_t SENSITIVE = VAD_MODE_3;
 static const float LOUDER_THAN_ROOM = 2.0f;
 static const float MIN_LEVEL = 250.0f;     // Needed even in a silent room
 static const float MAX_LEVEL = 450.0f;     // A voice close to the robot always counts, whatever the room was like
+static const float LOUD_VOICE = 1500.0f;
 static const float SOFT_PART = 0.7f;       // Once someone speaks, the softer parts of the sentence count as well
 static const float ROOM_AVERAGING = 0.01f; // Average over about 3 s
 
@@ -68,6 +69,10 @@ void SpeechDetector::onFrame(bool isRoom) {
     // Both always get every frame, because they adapt to the sound over time
     bool isSpeech = vad_process(_strict, _frame, 16000, FRAME_MS) == VAD_SPEECH && level > needed;
     bool isVoice = vad_process(_sensitive, _frame, 16000, FRAME_MS) == VAD_SPEECH && level > needed * SOFT_PART;
+
+    if (isSpeech) _nearbyFrames = _nearbyFrames < 38 ? _nearbyFrames + 2 : 40;
+    else if (_nearbyFrames > 0) _nearbyFrames--;
+    _voicePercent = isVoice ? (int32_t)fminf(level / LOUD_VOICE * 100, 100) : 0;
 
     if (_ignoreFrames > 0) {
         _ignoreFrames--;

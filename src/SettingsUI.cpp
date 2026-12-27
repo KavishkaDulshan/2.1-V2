@@ -222,7 +222,8 @@ void SettingsUI::handleDisplayTap(int16_t x, int16_t y) {
         int index = (x - 6) / SWATCH_PITCH;
         if (index < CLOCK_COLOR_COUNT) setClockColor(CLOCK_COLORS[index].color);
     } else if (rowAt(y) == 3) {
-        openMenu(LEVEL_STATUS_BAR);
+        if (getTheme() == Theme::CLASSIC) openMenu(LEVEL_STATUS_BAR);
+        else setLiveliness((Liveliness)(((int)getLiveliness() + 1) % 3));
     } else if (y >= BUTTON_Y) {
         setTheme(getTheme() == Theme::CLASSIC ? Theme::NEW : Theme::CLASSIC);
     }
@@ -356,8 +357,13 @@ void SettingsUI::drawDisplayMenu() {
     }
     drawText("Clock colour: " + name, 120, 119, FONT_TEXT, COLOR_TEXT);
 
-    drawRow(3, "Status bar", 180, COLOR_TILE);
-    drawText(">", 218, ROW_Y + 3 * ROW_PITCH + ROW_H / 2, FONT_BOLD, COLOR_DIM);
+    if (getTheme() == Theme::CLASSIC) {
+        drawRow(3, "Status bar", 180, COLOR_TILE);
+        drawText(">", 218, ROW_Y + 3 * ROW_PITCH + ROW_H / 2, FONT_BOLD, COLOR_DIM);
+    } else { // It has no status bar
+        static const char* const NAMES[] = {"Calm", "Normal", "Playful"};
+        drawRow(3, String("Liveliness: ") + NAMES[(int)getLiveliness()], 210, COLOR_TILE);
+    }
     drawButton(6, BUTTON_Y, 228, BUTTON_H, getTheme() == Theme::CLASSIC ? "Theme: Classic" : "Theme: New", COLOR_TILE);
 }
 

@@ -32,7 +32,6 @@ private:
     float _x = 120, _y = 150, _scale = 1; // Where the eyes are now
     String _shownInfo;
 
-    ExpressionId wantedExpression() const;
     String info() const; // Everything that is written around the eyes
     Box infoArea() const; // Where text and icons can be
     Box textArea() const; // Where they are now

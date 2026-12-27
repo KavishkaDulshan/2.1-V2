@@ -14,6 +14,7 @@ extern ChatUI chatUI;
 extern RobotEyes eyes;
 
 volatile bool GroqClient::is_tts_playing = false;
+volatile float GroqClient::tts_level = 0;
 
 enum ApiPhase {
     PHASE_NONE,
@@ -592,6 +593,8 @@ void ttsPlaybackTask(void *pvParameters) {
     
     int16_t local_pcm[1024]; // 2048 bytes
     size_t chunk_size_bytes = 2048;
+    static const float LOUD_VOICE = 3000; // Average amplitude
+    float last_level = 0;
 
     while (tts_is_downloading || tts_stream_count > 0) {
         bool has_data = false;
@@ -618,7 +621,9 @@ void ttsPlaybackTask(void *pvParameters) {
         
         if (has_data) {
             size_t num_samples = bytes_to_read / 2;
+            uint32_t loudness = 0;
             for (size_t i = 0; i < num_samples; i++) {
+                loudness += abs(local_pcm[i]);
                 int32_t val = (int32_t)(local_pcm[i] * volScalar);
                 if (val > 32767) val = 32767;
                 else if (val < -32768) val = -32768;
@@ -627,12 +632,15 @@ void ttsPlaybackTask(void *pvParameters) {
             
             size_t bytes_written = 0;
             i2s_write(I2S_NUM_1, (uint8_t*)local_pcm, bytes_to_read, &bytes_written, portMAX_DELAY);
+            GroqClient::tts_level = last_level; // The DMA buffers hold two chunks, so the one before this is heard now
+            last_level = min(1.0f, loudness / (float)num_samples / LOUD_VOICE);
         } else {
             vTaskDelay(pdMS_TO_TICKS(10));
         }
     }
     
     i2s_zero_dma_buffer(I2S_NUM_1);
+    GroqClient::tts_level = 0;
     GroqClient::is_tts_playing = false;
     vTaskDelete(NULL);
 }

@@ -17,6 +17,10 @@ public:
     bool isSpeechStarting() const { return _speechFrames > 0 && silenceMs() < 200; } // Too early to be sure
     uint32_t silenceMs() const { return _silentFrames * FRAME_MS; } // Since the last speech, or since start()
 
+    // These do not depend on start()
+    bool hearsVoice() const { return _nearbyFrames >= 24; } // Somebody has been speaking for a moment
+    float voiceLevel() const { return _voicePercent / 100.0f; } // 0 to 1, now
+
 private:
     static const int FRAME_MS = 30;
     static const int FRAME_SAMPLES = 16 * FRAME_MS;
@@ -35,6 +39,8 @@ private:
     std::atomic<uint32_t> _speechFrames{0};
     std::atomic<uint32_t> _silentFrames{0};
     std::atomic<int32_t> _ignoreFrames{0};
+    std::atomic<int32_t> _nearbyFrames{0}; // Speech counts double, and pauses count down
+    std::atomic<int32_t> _voicePercent{0};
 };
 
 #endif // SPEECH_DETECTOR_H

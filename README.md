@@ -30,7 +30,7 @@ This project runs a companion robot control system on an **ESP32-S3-N16R8** deve
 │   ├── main.cpp                 # Main setup, loop, and background tasks
 │   ├── RobotEyes.cpp            # Eye physics, UI overlays, & rendering logic
 │   ├── RobotEyes.h              # Eye structures and declarations
-│   ├── nova/                    # The face of the New theme
+│   ├── nova/                    # The face and the reactions of the New theme
 │   ├── SettingsUI.cpp           # The menu on the touchscreen
 │   ├── WelcomeUI.cpp            # The guide for a new robot
 │   ├── WifiSetupUI.cpp          # Wi-Fi setup (also CitySetupUI, ApiKeyUI)
@@ -69,6 +69,20 @@ Supported states include: `NEUTRAL`, `HAPPY`, `SAD`, `ANGRY`, `SLEEPY`, `ASLEEP`
 
 Someone else talking close to the robot while you hold the sensor can start a chat by mistake.
 
+**With the New theme** the robot reacts to more, and not always in the same way:
+
+| You | The robot |
+| :--- | :--- |
+| Tap the sensor | Winks, smiles or hops |
+| Hold it silently | Smiles, then closes its eyes and purrs, then gets hearts in its eyes |
+| Stroke across the face on the screen | Is tickled |
+| Poke an eye | Closes it. After three it is annoyed |
+| Pick it up or shake it | Is startled, then curious, or gets dizzy |
+| Clap or make another loud noise | Is startled and looks around |
+| Leave it alone | Looks around, yawns, and sleeps after 2 minutes, or after 1 minute at night |
+
+**Liveliness** in the menu under **Display** sets how much it does on its own: **Calm** (only answers you), **Normal** or **Playful**.
+
 The robot understands you and thinks of answers with Groq, which needs Wi-Fi and an AI key. It makes its voice itself, so speaking has no daily limit. See [The Robot's Voice](#the-robots-voice).
 
 ### 3. The Menu
@@ -77,7 +91,7 @@ Tap the button with three lines next to the eyes, or swipe in from the left or r
 | Tile | What it does |
 | :--- | :--- |
 | **Sound** | Volume, and a switch that turns all vibration off |
-| **Display** | Switches between the robot eyes and the clock, sets the clock colour, has the small status bar with Wi-Fi and time, and chooses the theme: **Classic** or **New** |
+| **Display** | Switches between the robot eyes and the clock, sets the clock colour, and chooses the theme: **Classic** or **New**. Classic also has the small status bar with Wi-Fi and time here, and New has **Liveliness** |
 | **Timer** | Starts or cancels a timer of 1 to 120 minutes |
 | **Alarm** | Rings once, every day or on weekdays |
 | **Weather** | Searches for your city, which also sets the clock's time zone |

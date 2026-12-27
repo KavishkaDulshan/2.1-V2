@@ -4,8 +4,7 @@
 #include "../TouchPage.h" // Fonts
 #include <WiFi.h>
 
-extern RobotEyes eyes; // What the robot feels, and the time. Both themes show the same robot
-extern bool guardMode, chatActive;
+extern RobotEyes eyes; // The time, and what is ringing
 
 static const uint32_t BACKGROUND = 0x081424; // RGB888
 static const uint32_t COLOR_INFO = 0x93B4CC;
@@ -28,29 +27,6 @@ void FaceScreen::setChatOpen(bool isOpen) {
     if (isOpen == _isChatOpen) return;
     _isChatOpen = isOpen;
     _isCovered = true;
-}
-
-ExpressionId FaceScreen::wantedExpression() const {
-    if (eyes.isListening) return ExpressionId::LISTENING;
-    if (eyes.isThinking || eyes.isWaiting) return ExpressionId::THINKING;
-    switch (eyes.getEmotion()) {
-        case HAPPY:         return ExpressionId::HAPPY;
-        case LOVE:          return ExpressionId::LOVE;
-        case INNOCENT:      return chatActive ? ExpressionId::THINKING : ExpressionId::EXCITED; // In a chat it fills the gaps between the flags
-        case EXCITED:
-        case ALARM_RINGING: return ExpressionId::EXCITED;
-        case CONFUSED:      return ExpressionId::CONFUSED;
-        case SAD:           return ExpressionId::SAD;
-        case ANGRY:         return guardMode ? ExpressionId::FURIOUS : ExpressionId::ANGRY;
-        case WARNING_ANIM:  return ExpressionId::FURIOUS;
-        case GUARDING:      return ExpressionId::ON_GUARD;
-        case PANIC:         return ExpressionId::SCARED;
-        case DIZZY:         return ExpressionId::DIZZY;
-        case SLEEPY:        return ExpressionId::SLEEPY;
-        case ASLEEP:        return ExpressionId::ASLEEP;
-        case WAKEUP:        return ExpressionId::AWAKE;
-        default:            return ExpressionId::CALM;
-    }
 }
 
 int FaceScreen::eyeAt(int x, int y) const {
@@ -141,7 +117,6 @@ void FaceScreen::draw() {
     float seconds = (now - _lastDrawUs) / 1e6f;
     _lastDrawUs = now;
 
-    face.setExpression(wantedExpression());
     face.update(seconds);
 
     // The eyes travel to their place instead of jumping

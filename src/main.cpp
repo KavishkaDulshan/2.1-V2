@@ -26,6 +26,7 @@
 #include "RobotVoice.h"
 #include "MultiNet.h"
 #include "SpeechDetector.h"
+#include "nova/Behaviour.h"
 #include "nova/FaceScreen.h"
 
 // --- UTILITY CONFIG ---
@@ -93,8 +94,10 @@ Adafruit_MPU6050 mpu;
 RobotEyes eyes;
 ChatUI chatUI;
 ClockUI clockUI;
-FaceScreen faceScreen; // The face of the New theme
+FaceScreen faceScreen; // The face of the New theme, and how it reacts
+Behaviour behaviour;
 Theme theme = Theme::CLASSIC;
+Liveliness liveliness = Liveliness::NORMAL;
 SettingsUI settingsUI;
 WifiSetupUI wifiSetupUI;
 SpeechDetector speechDetector;
@@ -463,6 +466,15 @@ Theme getTheme() {
     return theme;
 }
 
+void setLiveliness(Liveliness newLiveliness) {
+    liveliness = newLiveliness;
+    preferences.putUChar("lively", (uint8_t)liveliness);
+}
+
+Liveliness getLiveliness() {
+    return liveliness;
+}
+
 // After a page or the clock. The New theme fills the display itself
 static void clearDisplay() {
     if (theme == Theme::CLASSIC) display.fillScreen(TFT_BLACK);
@@ -472,24 +484,49 @@ static void clearDisplay() {
 // The main view of the New theme: the eyes, and below them the chat while it is used
 static void drawNewFace(bool isTouched, bool isPress, int16_t x, int16_t y) {
     static const unsigned long CHAT_OPEN_MS = 10000;
+    static const int STROKE_LENGTH = 90, EDGE = 30;
     static unsigned long lastChatMs = 0; // So the chat is also open for a moment after the start, for its first messages
-    static bool isChatTouched = false, isEyeTouched = false; // By where the touch began, so a swipe across the eyes is no poke
+    // By where the touch began, so a swipe across the eyes is no poke, and one from the edge opens the menu
+    static bool isChatTouched = false, isEyeTouched = false, isStroke = false;
+    static int lastX = 0, lastY = 0, strokeLength = 0;
 
+    if (isTouched) {
+        lastInteractionTime = millis();
+        behaviour.feelContact();
+        if (eyes.getEmotion() == ASLEEP) { // As when the sensor is touched
+            eyes.setEmotion(WAKEUP);
+            emotionOverrideTimer = millis();
+            hasEmotionOverride = true;
+        }
+    }
     if (isPress) {
         isChatTouched = faceScreen.isChatOpen() && y >= FaceScreen::CHAT_Y;
         isEyeTouched = !isChatTouched && faceScreen.eyeAt(x, y) != 0;
+        isStroke = !isChatTouched && y < FaceScreen::BAR_TOUCH_Y && x >= EDGE && x <= 240 - EDGE;
+        strokeLength = 0;
     } else if (!isTouched) {
-        isChatTouched = isEyeTouched = false;
+        isChatTouched = isEyeTouched = isStroke = false;
+    } else if (isStroke) {
+        strokeLength += abs(x - lastX) + abs(y - lastY);
+        if (strokeLength > STROKE_LENGTH / 3) isEyeTouched = false;
+        if (strokeLength > STROKE_LENGTH) {
+            isStroke = false;
+            behaviour.feelStroke();
+        }
     }
+    lastX = x;
+    lastY = y;
 
     if (chatActive || isChatTouched) lastChatMs = millis();
     bool isChatOpen = chatActive || isRinging || savedSsid == "" || millis() - lastChatMs < CHAT_OPEN_MS;
     if (isChatOpen && !faceScreen.isChatOpen()) chatUI.forceRedraw();
     faceScreen.setChatOpen(isChatOpen);
 
-    bool canPoke = isEyeTouched && (eyes.getEmotion() == NEUTRAL || eyes.getEmotion() == GUARDING);
-    int pokedEye = canPoke ? faceScreen.eyeAt(x, y) : 0;
-    eyes.setPokedEye(pokedEye); // Counts them, too many make the robot angry
+    static int lastPokedEye = 0;
+    int pokedEye = isEyeTouched && !chatActive && !isRinging ? faceScreen.eyeAt(x, y) : 0;
+    if (pokedEye != 0 && pokedEye != lastPokedEye) behaviour.feelPoke(pokedEye);
+    lastPokedEye = pokedEye;
+    eyes.setPokedEye(guardMode ? pokedEye : 0); // Counts them, too many make a guarding robot angry
     faceScreen.face.setPokedEye(pokedEye);
 
     faceScreen.draw();
@@ -989,6 +1026,7 @@ void setup() {
   pageSprite.createSprite(240, 320);
   faceScreen.init(&display);
   theme = preferences.getUChar("theme", 0) == (uint8_t)Theme::NEW ? Theme::NEW : Theme::CLASSIC;
+  liveliness = (Liveliness)min((int)preferences.getUChar("lively", (uint8_t)Liveliness::NORMAL), 2);
   settingsUI.init(&pageSprite);
   wifiSetupUI.init(&pageSprite);
   citySetupUI.init(&pageSprite);
@@ -1082,6 +1120,7 @@ void loop() {
       wasWifiConnected = true;
   } else if (!isWifiConnected && wasWifiConnected) {
       Serial.println("Wi-Fi Connection Lost! Will auto-reconnect.");
+      behaviour.loseWifi();
       wasWifiConnected = false;
   }
 
@@ -1280,14 +1319,19 @@ void loop() {
       tapCount = 0;
   }
 
+  // The New theme takes longer to fall asleep, and sleeps sooner at night
+  const unsigned long sleepAfterMs = theme == Theme::NEW ? behaviour.sleepAfterMs() : 120000;
+  const unsigned long drowsyMs = theme == Theme::NEW ? (unsigned long)Behaviour::DROWSY_MS : 5000;
+
   if (keyword_wake_word || keyword_cmd_sleep || keyword_cmd_guard || keyword_loud_noise) {
       lastInteractionTime = millis();
+      if (keyword_loud_noise) behaviour.hearNoise();
       bool isQuestion = is_recording_llm && !isProbing; // It may contain a command as part of a longer sentence
       
       if (keyword_cmd_sleep) {
           if (!guardMode && !isQuestion) { // Ignore sleep command if guarding
-              // Trick the idle timer into thinking 120 seconds have passed so it plays SLEEPY naturally then falls ASLEEP 5 seconds later
-              lastInteractionTime = millis() - 120001;
+              // Trick the idle timer into thinking that enough time has passed, so it plays SLEEPY naturally then falls ASLEEP
+              lastInteractionTime = millis() - sleepAfterMs - 1;
               hasEmotionOverride = false; 
           }
       } else if (keyword_cmd_guard) {
@@ -1317,6 +1361,7 @@ void loop() {
               Serial.println("🎙️ LLM Recording Started...");
           } else if (!touchedForLlm) {
               Serial.println("[DBG] Wake word fired but sensor NOT held — normal wake animation");
+              behaviour.hearName();
               if (isSleeping) {
                   eyes.setEmotion(WAKEUP);
                   emotionOverrideTimer = millis();
@@ -1453,8 +1498,9 @@ void loop() {
   // Idle fallback logic (only if not guarding and no overrides)
   if (!chatActive && !hasEmotionOverride && !isTouched && !innocentOverride && !guardMode && eyes.baseEmotion != CLOCK_MODE) {
       unsigned long idleTime = millis() - lastInteractionTime;
-      if      (idleTime > 125000 && eyes.getEmotion() != ASLEEP)  eyes.setEmotion(ASLEEP); // Sleepy for 5s, then ASLEEP
-      else if (idleTime > 120000 && eyes.getEmotion() != SLEEPY && eyes.getEmotion() != ASLEEP)  eyes.setEmotion(SLEEPY);
+      if      (idleTime > sleepAfterMs + drowsyMs && eyes.getEmotion() != ASLEEP)  eyes.setEmotion(ASLEEP); // Sleepy for a while, then ASLEEP
+      else if (idleTime > sleepAfterMs && eyes.getEmotion() != SLEEPY && eyes.getEmotion() != ASLEEP)  eyes.setEmotion(SLEEPY);
+      else if (theme == Theme::NEW && idleTime < sleepAfterMs && eyes.getEmotion() == SLEEPY) eyes.setEmotion(eyes.baseEmotion); // Something keeps it awake
   }
 
   // Runs after all other emotion logic, so nothing can replace the bell
@@ -1469,6 +1515,26 @@ void loop() {
 
   curEmotion = eyes.getEmotion();
 
+  // The reactions of the New theme
+  if (theme == Theme::NEW) {
+      Senses senses;
+      senses.emotion = curEmotion;
+      senses.isRinging = isRinging;
+      senses.isChatting = chatActive;
+      senses.isListening = eyes.isListening;
+      senses.isThinking = eyes.isThinking || eyes.isWaiting;
+      senses.isGuarding = guardMode;
+      senses.isTouched = rawTouched;
+      senses.isProbing = isProbing;
+      senses.acceleration = totalAccel;
+      senses.rotation = totalGyro;
+      senses.hearsVoice = speechDetector.hearsVoice();
+      senses.voiceLevel = eyes.isListening ? speechDetector.voiceLevel() : GroqClient::tts_level;
+      if (isClockSet()) senses.hour = eyes.clockHour;
+      senses.liveliness = liveliness;
+      behaviour.update(senses, faceScreen.face);
+  }
+
   // The motor would drown out the voice while the robot listens, and distract while it thinks.
   // Only the short buzz when a touch wakes the robot is allowed, because the speech detector ignores that moment
   bool isWakeBuzz = isProbing && wakeupFromTouch;
@@ -1476,6 +1542,8 @@ void loop() {
 
   if (isMotorMuted) {
       setMotor(0);
+  } else if (theme == Theme::NEW && !isRinging) {
+      setMotor(behaviour.motorPower());
   } else if (isTouched && curEmotion == HAPPY) {
       int purr = 195 + (int)(sin(millis() / 30.0) * 60);
       setMotor(purr);

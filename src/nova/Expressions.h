@@ -8,7 +8,8 @@
 
 enum class ExpressionId {
     CALM, HAPPY, LOVE, EXCITED, CURIOUS, CONFUSED, SAD, ANGRY, FURIOUS, ON_GUARD,
-    SCARED, DIZZY, SLEEPY, ASLEEP, AWAKE, LISTENING, THINKING, WINK
+    SCARED, DIZZY, SLEEPY, ASLEEP, AWAKE, LISTENING, THINKING, WINK, ENJOYING, YAWNING, PEEKING, DROWSY,
+    COUNT
 };
 
 // One eye. Lids and corners are parts of its size, positions are pixels at full size
@@ -152,6 +153,37 @@ inline Expression makeExpression(ExpressionId id) {
             l.lowerLid = 0.30f; l.lowerBend = 0.18f;
             r.open = 0; r.dy = 6;
             e.angle = 4;
+            break;
+        case ExpressionId::ENJOYING: // Eyes closed by a smile
+            l.lowerLid = 0.50f; l.lowerBend = 0.30f; l.cornerTop = 0.48f; l.core = 0; l.dy = 14; l.sx = 1.06f;
+            r = l;
+            look(0, 0);
+            e.move = EyeMove::BREATHE;
+            e.canBlink = false;
+            break;
+        case ExpressionId::YAWNING:
+            l.sx = 1.12f; l.sy = 0.32f; l.cornerTop = l.cornerBottom = 0.48f; l.dy = -4;
+            r = l;
+            look(0, -0.3f);
+            e.canBlink = false;
+            e.ease = 0.9f;
+            break;
+        case ExpressionId::PEEKING: // With one eye, half asleep
+            l.open = 0; l.upperLid = 0.50f; l.dy = 20;
+            r.upperLid = 0.48f; r.dy = 8;
+            look(0, 0.4f);
+            e.canBlink = false;
+            e.ease = 0.6f;
+            break;
+        case ExpressionId::DROWSY: // Fights against sleep
+            l.upperLid = 0.24f; l.dy = 4;
+            r = l;
+            look(0, 0.4f);
+            e.move = EyeMove::BREATHE;
+            e.ease = 0.9f;
+            e.blinkTime = 2;
+            break;
+        case ExpressionId::COUNT:
             break;
     }
     return e;
