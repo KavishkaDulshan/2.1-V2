@@ -12,8 +12,13 @@ public:
     // or 0 or less if there was no answer. Call only from llmTask, like the requests below.
     static int checkApiKey(const String& key);
     
-    // Transcribe a 16kHz 16-bit Mono PCM buffer to text
-    static String transcribeAudio(int16_t* pcm_data, size_t num_samples);
+    // Speech to text for 16 kHz, 16 bit mono sound, which can be sent while it is still being recorded:
+    // beginTranscription(), sendAudio() for every piece, finishTranscription().
+    // False or "[API_ERROR]" = it did not work, so begin again and send everything again
+    static const size_t MAX_AUDIO_PIECE = 1600; // Samples
+    static bool beginTranscription();
+    static bool sendAudio(const int16_t* samples, size_t count);
+    static String finishTranscription();
     
     // Send conversation history and live system context to Llama 3 and get a conversational response
     static String chatCompletion(const std::vector<ChatMessage>& history, const String& systemContext);
@@ -32,6 +37,8 @@ public:
     static volatile bool is_tts_playing;
 
 private:
+    static const uint32_t WAV_LENGTH_UNKNOWN = 0xFFFFFFFF - 36; // So that the length of the whole file fits as well
+    static void cancelTranscription();
     static void generateWavHeader(uint8_t* header, uint32_t sampleRate, uint16_t bitsPerSample, uint16_t channels, uint32_t dataSize);
     static void initSpeakerI2S();
 };

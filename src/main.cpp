@@ -190,6 +190,7 @@ volatile bool isProbing = false;       // Recording because the sensor is held, 
 volatile bool hasWakeWord = false;     // The recording contains the wake word, so a question is certain
 volatile size_t llm_record_index = 0;
 volatile bool llm_process_pending = false;
+volatile bool isQuestionStarted = false; // Tells llmTask to start sending. Only beginChat() sets it, so a silent hold sends nothing
 volatile bool llm_busy = false;        // From the end of a recording until the answer has been spoken
 bool chatActive = false;               // From the wake word until the answer has been shown for a moment. The face belongs to the chat
 Emotion emotionBeforeChat = NEUTRAL;
@@ -206,6 +207,7 @@ const unsigned long TAP_RELEASE_MS = 120;
 const unsigned long MIN_HOLD_MS = 500;
 const unsigned long PROBE_MS = 2000;       // Silent for this long means petting
 const unsigned long END_SILENCE_MS = 1200; // A pause this long ends the question
+const unsigned long EARLY_SILENCE_MS = 650; // After this much, llmTask already asks for the text. It takes about 0.5 s
 const unsigned long NO_QUESTION_MS = 5000; // Nothing said after the wake word, and nobody holds the sensor
 unsigned long probeStartMs = 0;
 bool wasHeldToRecord = false;              // Then letting go of the sensor ends the recording
@@ -244,6 +246,7 @@ static void beginChat() {
     wakeupFromTouch    = false;
     eyes.setEmotion(INNOCENT); // Subtly sway eyes while listening
     eyes.isListening = true;
+    isQuestionStarted = true;
 }
 
 // --- Vibration motor ---
@@ -517,6 +520,54 @@ static void sayWithoutInternet(const String& text) {
     if (isRobotVoiceReady()) GroqClient::playTTS(text);
 }
 
+// Sends the question while it is still being spoken, and returns the text once the recording has ended.
+// At the first short pause it already asks for the text. If the question ends there, no time was lost by waiting for
+// the end of it. If the person goes on speaking, everything is sent again.
+// i2sReadTask runs on the same core with a higher priority, so the samples it has counted are always written.
+static String transcribeQuestion() {
+    static const int MAX_TRIES = 2; // Groq may have closed the old connection, or Wi-Fi was gone for a moment
+    static const unsigned long GIVE_UP_MS = 25000; // Longer than any recording
+    int failures = 0;
+    unsigned long earlySilenceMs = EARLY_SILENCE_MS;
+    while (true) {
+        unsigned long beganMs = millis();
+        size_t sent = 0;
+        bool isEarly = false;
+        bool isSending = GroqClient::beginTranscription();
+        while (isSending) {
+            bool hasEnded = !is_recording_llm; // Before looking at the length, or the last piece could get lost
+            size_t count = llm_record_index - sent;
+            if (count > GroqClient::MAX_AUDIO_PIECE) count = GroqClient::MAX_AUDIO_PIECE;
+            if (count == GroqClient::MAX_AUDIO_PIECE || (hasEnded && count > 0)) {
+                isSending = GroqClient::sendAudio(llm_record_buffer + sent, count);
+                sent += count;
+            } else if (hasEnded) {
+                break;
+            } else if (speechDetector.hasSpeech() && speechDetector.silenceMs() >= earlySilenceMs) {
+                isEarly = true;
+                break;
+            } else {
+                vTaskDelay(pdMS_TO_TICKS(10));
+            }
+        }
+
+        unsigned long askedMs = millis();
+        String text = isSending ? GroqClient::finishTranscription() : "[API_ERROR]";
+        if (text == "[API_ERROR]" && ++failures < MAX_TRIES && millis() - beganMs < GIVE_UP_MS) continue;
+        if (!isEarly) return text;
+
+        // Wait for the end of the recording, unless the person goes on speaking
+        bool hasEnded, hasGoneOn;
+        do {
+            hasEnded = !is_recording_llm;
+            hasGoneOn = (long)(millis() - speechDetector.silenceMs() - askedMs) > -(long)(EARLY_SILENCE_MS / 2);
+            if (!hasEnded && !hasGoneOn) vTaskDelay(pdMS_TO_TICKS(10));
+        } while (!hasEnded && !hasGoneOn);
+        if (!hasGoneOn) return text;
+        earlySilenceMs += 250; // This person makes longer pauses, and Groq limits the number of requests
+    }
+}
+
 // --- LLM Background Task ---
 void llmTask(void *pvParameters) {
     while (true) {
@@ -529,7 +580,18 @@ void llmTask(void *pvParameters) {
                                           : KeyState::UNKNOWN;
         }
 
-        if (llm_process_pending) {
+        if (isQuestionStarted) {
+            isQuestionStarted = false;
+            WiFi.setSleep(false); // Power saving delays everything that arrives
+            String apiKey = preferences.getString("groq_key", "");
+            bool isOnline = WiFi.status() == WL_CONNECTED;
+            String transcribedText = "";
+            if (apiKey.length() > 0 && isOnline) {
+                eyes.isThinking = true; // Shown as soon as eyes.isListening ends
+                transcribedText = transcribeQuestion();
+                eyes.isThinking = false;
+            }
+            while (!llm_process_pending) vTaskDelay(pdMS_TO_TICKS(10)); // The recording may still run
             llm_busy = true;
             llm_process_pending = false;
             unsigned long lingerMs = 3000;
@@ -538,7 +600,6 @@ void llmTask(void *pvParameters) {
             if (llm_record_index > 0) {
                 Serial.printf("🧠 llmTask: Processing %u samples...\n", llm_record_index);
                 
-                String apiKey = preferences.getString("groq_key", "");
                 if (apiKey.length() == 0) {
                     Serial.println("🧠 llmTask: Aborting. No API Key set!");
                     eyes.setEmotion(SAD);
@@ -546,19 +607,12 @@ void llmTask(void *pvParameters) {
                     lingerMs = 5000; // It may not be spoken, so leave time to read it
                     // FIX: Do not 'continue' here, otherwise it skips vTaskDelay!
                     // Instead, just skip the rest of the processing for this block.
-                } else if (WiFi.status() != WL_CONNECTED) {
+                } else if (!isOnline) {
                     eyes.setEmotion(SAD);
                     sayWithoutInternet("I need Wi-Fi to answer, and I am not connected.");
                     lingerMs = 5000;
                 } else {
 
-                // Change UI to "Thinking" state
-                eyes.setEmotion(INNOCENT); // Subtle background animation
-                eyes.isThinking = true;
-                
-                String transcribedText = GroqClient::transcribeAudio(llm_record_buffer, llm_record_index);
-                eyes.isThinking = false;
-                
                 if (hasWords(transcribedText)) {
                     if (transcribedText == "[API_ERROR]") {
                         String errMsg = "Something went wrong on my end. Sorry!";
@@ -649,6 +703,7 @@ void llmTask(void *pvParameters) {
             } else {
                 Serial.println("🧠 llmTask: WARNING — process_pending fired but llm_record_index=0! Possible race condition.");
             }
+            WiFi.setSleep(true);
             llm_record_index = 0;
             chatLingerMs = lingerMs; // loop() restores the face after this
             chatDoneMs = millis();

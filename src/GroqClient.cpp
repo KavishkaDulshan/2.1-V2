@@ -2,6 +2,7 @@
 #include <ArduinoJson.h>
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
+#include "mbedtls/ssl.h"
 #include <Preferences.h>
 #include <driver/i2s.h>
 #include "ChatUI.h"
@@ -34,6 +35,20 @@ esp_err_t _unified_event_handler(esp_http_client_event_t *evt) {
     return ESP_OK;
 }
 
+// Groq's server has two certificates, and a new connection takes much longer with the one it would choose: the chip has
+// hardware for RSA, but not for elliptic curves. After a failed connection, the next one accepts both
+static bool hasConnectFailed = false;
+
+static esp_err_t attachCertificates(void* config) {
+    static const int RSA_SUITES[] = {MBEDTLS_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, MBEDTLS_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384, 0};
+    static const mbedtls_ecp_group_id CURVES[] = {MBEDTLS_ECP_DP_SECP256R1, MBEDTLS_ECP_DP_NONE};
+    if (!hasConnectFailed) {
+        mbedtls_ssl_conf_ciphersuites((mbedtls_ssl_config*)config, RSA_SUITES);
+        mbedtls_ssl_conf_curves((mbedtls_ssl_config*)config, CURVES);
+    }
+    return esp_crt_bundle_attach(config);
+}
+
 void GroqClient::init() {
     if (persistent_client == NULL) {
         esp_http_client_config_t config = {
@@ -41,7 +56,7 @@ void GroqClient::init() {
             .cert_pem = NULL,
             .timeout_ms = 30000,
             .event_handler = _unified_event_handler,
-            .crt_bundle_attach = esp_crt_bundle_attach,
+            .crt_bundle_attach = attachCertificates,
             .keep_alive_enable = true
         };
         persistent_client = esp_http_client_init(&config);
@@ -111,6 +126,7 @@ void GroqClient::generateWavHeader(uint8_t* header, uint32_t sampleRate, uint16_
 
 // Global buffer to hold HTTP response (JSON text)
 static String http_response_buffer = "";
+static unsigned long retryAfterMs = 0; // How long Groq refuses more requests
 
 // --- TTS Binary Audio Buffer ---
 #define TTS_STREAM_BUF_SIZE (256 * 1024) // 256KB streaming buffer in PSRAM
@@ -178,6 +194,9 @@ esp_err_t _tts_event_handler(esp_http_client_event_t *evt) {
 
 esp_err_t _http_event_handler(esp_http_client_event_t *evt) {
     switch(evt->event_id) {
+        case HTTP_EVENT_ON_HEADER:
+            if (strcasecmp(evt->header_key, "retry-after") == 0) retryAfterMs = 1000UL * atol(evt->header_value);
+            break;
         case HTTP_EVENT_ON_DATA:
             if (evt->data_len > 0) {
                 // Ensure null termination safely or just append bytes
@@ -292,73 +311,89 @@ esp_err_t _llm_stream_event_handler(esp_http_client_event_t *evt) {
     return ESP_OK;
 }
 
-String GroqClient::transcribeAudio(int16_t* pcm_data, size_t num_samples) {
-    if (num_samples == 0) return "";
+// --- SPEECH TO TEXT ---
+// The recording is sent in pieces, as a file of unknown length, so that sending can start while the person still speaks
+static const char* const STT_BOUNDARY = "----TwoPointOneQuestion";
 
-    Serial.println("Setting up secure connection for Groq Whisper (esp_http_client)...");
-    
-    String boundary = "----WebKitFormBoundary7MA4YWxkTrZu0gW";
-    String contentType = "multipart/form-data; boundary=" + boundary;
+// Groq limits the requests a day for each model. When the first one has none left, the second one helps out.
+// It makes more mistakes, so the robot uses the first one again as soon as Groq allows it
+static const char* const STT_MODEL = "whisper-large-v3";
+static const char* const STT_BACKUP_MODEL = "whisper-large-v3-turbo";
+static const UBaseType_t CONNECT_PRIORITY = 5; // One more than MultiNet
+static bool usesBackupModel = false;
+static unsigned long backupSinceMs = 0;
 
-    uint32_t pcm_bytes = num_samples * sizeof(int16_t);
-    uint8_t wav_header[44];
-    generateWavHeader(wav_header, 16000, 16, 1, pcm_bytes);
+// One HTTP chunk: its size, the data and a line end, in one write so that it goes out at once
+static bool sendChunk(const void* data, size_t length) {
+    char chunk[GroqClient::MAX_AUDIO_PIECE * sizeof(int16_t) + 8];
+    if (length == 0 || length > sizeof(chunk) - 8) return false; // An empty chunk would end the request
+    int start = snprintf(chunk, sizeof(chunk), "%04x\r\n", (unsigned int)length);
+    memcpy(chunk + start, data, length);
+    memcpy(chunk + start + length, "\r\n", 2);
+    int total = start + length + 2;
+    return esp_http_client_write(persistent_client, chunk, total) == total;
+}
 
-    String head = "--" + boundary + "\r\n"
-                  "Content-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\n"
-                  "Content-Type: audio/wav\r\n\r\n";
-    
-    String tail = "\r\n--" + boundary + "\r\n"
-                  "Content-Disposition: form-data; name=\"model\"\r\n\r\n"
-                  "whisper-large-v3\r\n"
-                  "--" + boundary + "\r\n"
-                  "Content-Disposition: form-data; name=\"language\"\r\n\r\n"
-                  "en\r\n"
-                  "--" + boundary + "\r\n"
-                  "Content-Disposition: form-data; name=\"response_format\"\r\n\r\n"
-                  "json\r\n"
-                  "--" + boundary + "--\r\n";
-
-    uint32_t total_len = head.length() + sizeof(wav_header) + pcm_bytes + tail.length();
-    Serial.printf("Uploading Audio... Total Payload Size: %d bytes\n", total_len);
-    
-    uint8_t* payload = (uint8_t*)heap_caps_malloc(total_len, MALLOC_CAP_SPIRAM);
-    if (!payload) {
-        Serial.println("ERR: Not enough PSRAM for payload buffer!");
-        return "";
-    }
-
-    size_t offset = 0;
-    memcpy(payload + offset, head.c_str(), head.length());
-    offset += head.length();
-    
-    memcpy(payload + offset, wav_header, 44);
-    offset += 44;
-    
-    memcpy(payload + offset, pcm_data, pcm_bytes);
-    offset += pcm_bytes;
-    
-    memcpy(payload + offset, tail.c_str(), tail.length());
-    offset += tail.length();
-
+bool GroqClient::beginTranscription() {
+    if (persistent_client == NULL) GroqClient::init();
+    if (usesBackupModel && millis() - backupSinceMs > retryAfterMs) usesBackupModel = false;
     http_response_buffer = "";
     current_api_phase = PHASE_STT;
-    
-    if (persistent_client == NULL) GroqClient::init();
-    
+
     esp_http_client_set_url(persistent_client, "https://api.groq.com/openai/v1/audio/transcriptions");
     esp_http_client_set_method(persistent_client, HTTP_METHOD_POST);
-    
-    String apiKey = preferences.getString("groq_key", "");
-    String authHeader = String("Bearer ") + apiKey;
+    esp_http_client_set_post_field(persistent_client, NULL, 0);
+    esp_http_client_delete_header(persistent_client, "Content-Length"); // Left over from the request before
+
+    String authHeader = String("Bearer ") + preferences.getString("groq_key", "");
+    String contentType = String("multipart/form-data; boundary=") + STT_BOUNDARY;
     esp_http_client_set_header(persistent_client, "Authorization", authHeader.c_str());
     esp_http_client_set_header(persistent_client, "Content-Type", contentType.c_str());
-    esp_http_client_set_post_field(persistent_client, (const char*)payload, total_len);
-    
-    esp_err_t err = esp_http_client_perform(persistent_client);
+
+    String start = "";
+    const char* const FIELDS[][2] = {{"model", usesBackupModel ? STT_BACKUP_MODEL : STT_MODEL}, {"language", "en"}, {"response_format", "json"}};
+    for (auto& field : FIELDS) {
+        start += String("--") + STT_BOUNDARY + "\r\nContent-Disposition: form-data; name=\"" + field[0] + "\"\r\n\r\n" + field[1] + "\r\n";
+    }
+    start += String("--") + STT_BOUNDARY + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\n"
+             "Content-Type: audio/wav\r\n\r\n";
+    uint8_t wavHeader[44];
+    generateWavHeader(wavHeader, 16000, 16, 1, WAV_LENGTH_UNKNOWN);
+
+    // A new connection needs a lot of calculating. Let it go before the keyword detection, whose buffer holds the sound until then
+    UBaseType_t priority = uxTaskPriorityGet(NULL);
+    vTaskPrioritySet(NULL, CONNECT_PRIORITY);
+    esp_err_t err = esp_http_client_open(persistent_client, -1);
+    vTaskPrioritySet(NULL, priority);
+    hasConnectFailed = err == ESP_ERR_HTTP_CONNECT;
+
+    if (err == ESP_OK && sendChunk(start.c_str(), start.length()) && sendChunk(wavHeader, sizeof(wavHeader))) return true;
+    cancelTranscription();
+    return false;
+}
+
+bool GroqClient::sendAudio(const int16_t* samples, size_t count) {
+    if (sendChunk(samples, count * sizeof(int16_t))) return true;
+    cancelTranscription();
+    return false;
+}
+
+void GroqClient::cancelTranscription() {
+    Serial.println("[STT] The connection broke off");
+    esp_http_client_delete_header(persistent_client, "Transfer-Encoding");
+    esp_http_client_close(persistent_client);
+}
+
+String GroqClient::finishTranscription() {
+    String end = String("\r\n--") + STT_BOUNDARY + "--\r\n";
+    if (!sendChunk(end.c_str(), end.length()) || esp_http_client_write(persistent_client, "0\r\n\r\n", 5) != 5) {
+        cancelTranscription();
+        return "[API_ERROR]";
+    }
+    esp_err_t err = esp_http_client_perform(persistent_client); // Everything has been sent, so this only reads the answer
     int statusCode = esp_http_client_get_status_code(persistent_client);
-    
-    heap_caps_free(payload);
+    esp_http_client_delete_header(persistent_client, "Transfer-Encoding");
+    if (err != ESP_OK) esp_http_client_close(persistent_client); // The next request needs a new connection
 
     Serial.printf("[STT] HTTP status: %d\n", statusCode);
 
@@ -381,6 +416,11 @@ String GroqClient::transcribeAudio(int16_t* pcm_data, size_t num_samples) {
             Serial.println("[STT] Raw (first 200): " + http_response_buffer.substring(0, 200));
         }
         delete doc;
+    } else if (statusCode == 429 && !usesBackupModel) {
+        Serial.println("[STT] No requests left, using the backup model");
+        usesBackupModel = true;
+        backupSinceMs = millis();
+        transcribedText = "[API_ERROR]"; // So everything is sent again
     } else if (statusCode == 429) {
         Serial.println("\xF0\x9F\x9A\xAB [STT] RATE LIMIT HIT (HTTP 429)!");
         transcribedText = "[RATE_LIMITED]";

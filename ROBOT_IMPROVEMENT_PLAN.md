@@ -31,6 +31,24 @@ What the tests on the robot showed:
 - **Load:** 1 s of speech takes 0.6 to 0.7 s to make while the face keeps moving at 37 to 46 pictures a second. At least 0.2 s of sound was always in reserve, so there were no gaps in up to 19 s of speech. It uses almost no internal RAM and 0.5 MB of PSRAM.
 - **Stack of the playback task:** it overflowed once in a test build with extra measurements. It was nearly full, so it is now 6 KB instead of 4 KB.
 
+**Faster answers, 27 December 2026** (item 24). The robot now sends the question while it is still being spoken, and asks for the text at the first short pause. Measured on the robot with the microphone switched off and questions spoken by a computer voice:
+
+| From the end of the question to the first word, in seconds | Before | Now |
+| :--- | ---: | ---: |
+| First question after a start | 5.9 | 2.2 |
+| "What is the weather like right now?" | 3.6 | 2.2 |
+| "Tell me a short fun fact about cats." | 5.0 | 2.4 |
+| **Average** | **4.8** | **2.3** |
+| Questions with pauses of 0.7 to 1 s inside | not measured | 2.4 to 2.7 |
+
+- **Where the time goes now:** 1.2 s to be sure that the question has ended, 0.6 s for thinking and 0.3 s for the voice. The text usually arrives before the 1.2 s are over.
+- **Nobody is cut off sooner:** the question still ends after 1.2 s of silence. If the person goes on after a shorter pause, everything is sent again.
+- **Requests:** the owner's Groq plan allows 100 requests a day for each model. A pause of 0.7 s or more inside a question costs one more. When Groq refuses, `whisper-large-v3-turbo` takes over, which has its own 100.
+- **New connections:** checking Groq's elliptic curve certificate took 4 to 6 s while the keyword detection was running. With the RSA certificate it is 1 to 2 s.
+- **Sending:** with a TCP send buffer of 23 KB instead of 5.8 KB, 96 KB take 0.8 s instead of 3.0 s on average. Sometimes sending still stops for exactly 2 s (about 1 in 10 times 96 KB, before 4 in 10). The cause is unknown: pauses between the pieces and shorter TCP timers did not help.
+- **Idle connections:** Groq closes them after 200 to 420 s. The next question then fails on the old connection, so everything is sent again on a new one. Before, there was no second try.
+- **Not worth building:** speaking the first sentence while the rest of the answer still arrives. In 27 answers, the rest came at most 0.3 s after the first sentence, and mostly within 0.1 s.
+
 ![Screens drawn on a PC by the robot's own code](robot_screens_now.png)
 
 ## How this was checked
@@ -105,7 +123,7 @@ Decided: the backlight is wired to 3.3 V and there is no battery, so the brightn
 
 | # | Today | Better |
 | :-- | :--- | :--- |
-| 24 | From the end of the question to the first word takes 3.2 to 5.8 s, on average 4.3 s (measured, see the table above). The first question after a pause is the slowest: writing down the words then takes 3.2 to 3.6 s instead of 1.1 to 2.3 s. | Connect to Groq while the person is still talking, send the sound while it is recorded, and notice the end of the question sooner. |
+| 24 | From the end of the question to the first word took 3.2 to 5.8 s, on average 4.3 s. The first question after a pause is the slowest: writing down the words then takes 3.2 to 3.6 s instead of 1.1 to 2.3 s. | **Done:** 2.3 s on average. The robot connects and sends while the person is still talking. |
 | 25 | The face is redrawn and sent 44 times a second. When idle, 41% of the pictures are identical to the one before, and only 10% of the rows need sending. Sending takes about 12 of the 23 ms per picture (calculated). | Send only the rows that changed. When idle this could save up to about half of the time per picture. |
 | 26 | The clock redraws the whole screen all the time, about 31 ms of sending per picture (calculated). | Redraw 5 to 10 times a second. |
 | 27 | The Control Center reads the AI key from flash in every loop. (It also redrew in every loop; that was fixed with Stage 1.) | **Done** with item 14. |
@@ -118,7 +136,7 @@ Decided: the backlight is wired to 3.3 V and there is no battery, so the brightn
 Notes for whoever does this work:
 
 - `cfg.freq_write` asks for 60 MHz, but LovyanGFX divides the 80 MHz bus clock by whole numbers, so the display really runs at 40 MHz. The next step is 80 MHz, which is risky on breadboard wires.
-- `whisper-large-v3-turbo` is faster but makes more mistakes than `whisper-large-v3` (12% against 10.3% according to [Groq](https://console.groq.com/docs/speech-to-text)). Keep the current model and try item 24 first.
+- `whisper-large-v3-turbo` is faster but makes more mistakes than `whisper-large-v3` (12% against 10.3% according to [Groq](https://console.groq.com/docs/speech-to-text)), so it is only the backup.
 - The 200-character limit is on [Groq's Orpheus page](https://console.groq.com/docs/text-to-speech/orpheus).
 - Dead code to remove: `showSpeechBubble()`, the unused clock particles in `RobotEyes.h`, and the `icon_*.h` and `wifi_icons.h` headers.
 
