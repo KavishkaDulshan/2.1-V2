@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,"><title>Preview of the robot's new look</title>
+<style>
+  body { margin: 0; background: #0d1117; color: #e6edf3; font: 16px/1.5 "Segoe UI", system-ui, sans-serif; }
+  main { display: flex; flex-wrap: wrap; gap: 32px; padding: 24px; max-width: 1080px; margin: 0 auto; }
+  #robot { width: 360px; height: 480px; border: 14px solid #232b36; border-radius: 26px; touch-action: none; cursor: pointer; }
+  .side { flex: 1 1 380px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 20px 0 8px; }
+  p { margin: 4px 0; color: #a9b6c3; }
+  button { font: inherit; font-size: 15px; margin: 0 6px 8px 0; padding: 7px 12px; border: 1px solid #38444f; border-radius: 8px; background: #1a212b; color: inherit; cursor: pointer; }
+  button:hover, button:focus-visible { border-color: #00f0ff; }
+  body.sheet main { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <canvas id="robot" width="240" height="320" aria-label="The robot's screen"></canvas>
+  <div class="side">
+    <h1>The robot's new look</h1>
+    <p>A preview with as many dots as the real screen, only enlarged. Nothing here is on the robot yet.</p>
+    <p>On the screen: tap an eye, hold and stroke between the eyes, or tap the small bar at the bottom.</p>
+    <h2>Screens</h2><div id="screens"></div>
+    <h2>Expressions</h2><div id="expressions"></div>
+    <h2>Reactions (short scenes)</h2><div id="reactions"></div>
+    <h2>Eye colour</h2><div id="colours"></div>
+  </div>
+</main>
+<script>
+"use strict";
+// ---------- Colours. Background, cyan, red and pink are measured from the reference picture ----------
+const C = { bg: "#081424", card: "#13263d", card2: "#1f3a5a", text: "#eaf6ff", dim: "#93b4cc", ok: "#3ddc97", warn: "#ffc14d", bad: "#ff5a4d", ink: "#04121f" };
+const EYE_COLOURS = { Cyan: [[0, 240, 255], [80, 255, 255]], Amber: [[255, 170, 20], [255, 222, 110]], Green: [[40, 225, 120], [150, 255, 190]], Violet: [[150, 110, 255], [205, 180, 255]], White: [[205, 220, 235], [255, 255, 255]] };
+let eyeColour = "Cyan";
+const FONT = '"Segoe UI", system-ui, sans-serif';
+const rgb = a => `rgb(${a.map(Math.round).join(",")})`;
+const mix = (a, b, t) => a + (b - a) * t;
+
+// ---------- The eyes: a few numbers per eye, moved by springs ----------
+// dx dy = position, sx sy = size, rt rb = corner roundness, ul ula = upper lid height and slope,
+// ll lla llb = lower lid height, slope and bend, open = 1 open .. 0 closed, core = size of the bright part
+const BASE = { w: 72, h: 86, gap: 30 };
+const P0 = { dx: 0, dy: 0, sx: 1, sy: 1, rt: .30, rb: .30, ul: 0, ula: 0, ll: 0, lla: 0, llb: 0, open: 1, core: 1 };
+const KEYS = Object.keys(P0);
+const EXPR = {
+  neutral:    { name: "Calm" },
+  happy:      { name: "Happy", b: { ll: .34, llb: .20, dy: -4, sx: 1.04 }, move: "bounce" },
+  love:       { name: "Love", b: { sx: 1.04, sy: 1.0 }, shape: "heart", col: [[255, 60, 120], [255, 190, 225]], move: "pulse" },
+  excited:    { name: "Excited", b: { sx: 1.10, sy: 1.12, dy: -4 }, shape: "star", col: [[0, 240, 255], [240, 255, 255]], move: "hop" },
+  curious:    { name: "Curious", l: { sx: .92, sy: .84 }, r: { sx: 1.08, sy: 1.12 }, rot: 6, gaze: [.7, -.4] },
+  confused:   { name: "Confused", l: { ul: .34, ula: -.03 }, r: { sy: 1.08 }, rot: -8, gaze: [-.6, -.7] },
+  sad:        { name: "Sad", b: { ul: .22, ula: -.15, dy: 10, sy: .92 }, gaze: [0, .8], col: [[0, 160, 225], [90, 205, 245]], move: "breathe" },
+  angry:      { name: "Angry", b: { ul: .30, ula: .12, dy: 2 }, gaze: [0, .1] },
+  furious:    { name: "Furious", l: { ll: .14, lla: .08, dy: -7, sy: .9 }, r: { ul: .22, ula: .11, dy: 7 }, col: [[255, 56, 40], [254, 140, 254]], move: "tremble" },
+  suspicious: { name: "On guard", b: { ul: .16, ll: .44, lla: -.05, dy: -10 }, move: "scan" },
+  scared:     { name: "Scared", b: { sx: .66, sy: .70, rt: .42, rb: .42, core: .7 }, move: "tremble" },
+  dizzy:      { name: "Dizzy", l: { sy: .9 }, r: { sy: 1.06 }, shape: "swirl", move: "wobble" },
+  sleepy:     { name: "Sleepy", b: { ul: .50, dy: 8 }, gaze: [0, .7], move: "breathe" },
+  asleep:     { name: "Asleep", b: { open: 0, dy: 14 }, col: [[1, 178, 220], [1, 178, 220]], move: "breathe", still: true },
+  listening:  { name: "Listening", b: { sy: 1.08, sx: 1.02 }, gaze: [0, -.1], still: true },
+  thinking:   { name: "Thinking", b: { ul: .16 }, move: "ponder" },
+  wink:       { name: "Wink", l: { ll: .30, llb: .18 }, r: { open: 0, dy: 6 }, rot: 4 },
+};
+
+class Face {
+  constructor(seed = 7) {
+    this.rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    this.t = 0; this.cur = [{ ...P0 }, { ...P0 }]; this.vel = [{}, {}].map(() => Object.fromEntries(KEYS.map(k => [k, 0])));
+    this.gx = this.gy = this.tx = this.ty = 0; this.rot = 0; this.jump = 0; this.jumpV = 0;
+    this.col = EYE_COLOURS[eyeColour].map(c => [...c]); this.blinkT = -1; this.nextBlink = 2; this.nextLook = 1.2; this.poke = [0, 0];
+    this.set("neutral");
+  }
+  set(name) { this.name = name; this.e = EXPR[name]; this.since = this.t; if (this.e.gaze) [this.tx, this.ty] = this.e.gaze; else this.nextLook = this.t + .5; }
+  blink() { if (this.blinkT < 0) this.blinkT = 0; }
+  look(x, y) { if (Math.abs(x - this.tx) > .7) this.blink(); this.tx = x; this.ty = y; }
+  step(dt) {
+    this.t += dt; const t = this.t, e = this.e;
+    for (let i = 0; i < 2; i++) for (const k of KEYS) { // A spring with a small overshoot
+      const goal = { ...P0, ...e.b, ...(i ? e.r : e.l) }[k], v = this.vel[i];
+      v[k] += ((goal - this.cur[i][k]) * 320 - v[k] * 24) * dt; this.cur[i][k] += v[k] * dt;
+    }
+    this.rot += ((e.rot || 0) - this.rot) * Math.min(1, dt * 12);
+    const goal = e.col || EYE_COLOURS[eyeColour]; for (let j = 0; j < 2; j++) for (let k = 0; k < 3; k++) this.col[j][k] += (goal[j][k] - this.col[j][k]) * Math.min(1, dt * 10);
+    // Eyes jump to a new point and rest there, they never glide
+    if (e.move === "scan") { this.tx = Math.sin(t * 1.3); this.ty = -.2; }
+    else if (e.move === "ponder") { this.tx = .55 + .35 * Math.sign(Math.sin(t * 2.1)); this.ty = -.85; }
+    else if (!e.gaze && t > this.nextLook) { const r = this.rand; if (r() < .35) this.look(0, 0); else this.look(r() * 2 - 1, r() * 1.2 - .6); this.nextLook = t + .8 + r() * 2.6; }
+    const q = Math.min(1, dt * 26); this.gx += (this.tx - this.gx) * q; this.gy += (this.ty - this.gy) * q;
+    this.jumpV += (-this.jump * 420 - this.jumpV * 22) * dt; this.jump += this.jumpV * dt;
+    if (this.blinkT >= 0) { this.blinkT += dt; if (this.blinkT > .28) { this.blinkT = -1; this.nextBlink = t + (this.rand() < .15 ? .12 : 2 + this.rand() * 4); } }
+    else if (t > this.nextBlink && !e.still) this.blink();
+  }
+  lid() { // 80 ms to close, 30 ms closed, 170 ms to open: fast down, slow up
+    const b = this.blinkT; if (b < 0) return 0; if (b < .08) return (b / .08) ** 2; if (b < .11) return 1; return (1 - (b - .11) / .17) ** 2.2;
+  }
+  draw(g, cx, cy, s) {
+    const t = this.t, m = this.e.move; let ox = 0, oy = Math.sin(t * 1.6) * 1.5 + this.jump, rot = this.rot, k = 1;
+    if (m === "bounce") oy -= Math.abs(Math.sin(t * 5)) * 5; if (m === "hop") oy -= Math.abs(Math.sin(t * 8)) * 8;
+    if (m === "pulse") k = 1 + .05 * Math.max(0, Math.sin(t * 7)) ; if (m === "breathe") oy = Math.sin(t * 1.3) * 4;
+    if (m === "tremble") { ox = Math.sin(t * 55) * 1.8; oy = Math.sin(t * 43) * 1.4; } if (m === "wobble") { ox = Math.sin(t * 5) * 8; oy = Math.cos(t * 5) * 5; rot = Math.sin(t * 4) * 6; }
+    g.save(); g.translate(cx + ox * s, cy + oy * s); g.scale(s * k, s * k); g.rotate(rot * Math.PI / 180); g.translate(this.gx * 15, this.gy * 12);
+    for (let i = 0; i < 2; i++) this.eye(g, i ? 1 : -1, this.cur[i], this.poke[i]);
+    g.restore();
+  }
+  eye(g, side, p, poke) {
+    const lead = 1 + .09 * this.gx * side; // The eye on the side it looks to is a little larger
+    const w = BASE.w * p.sx, full = BASE.h * p.sy * lead, open = Math.max(0, Math.min(1, p.open)) * (1 - this.lid()) * (1 - poke), h = Math.max(12, full * open);
+    const x = side * (BASE.w + BASE.gap) / 2 + p.dx, y = p.dy + (full - h) * .12, a = Math.max(0, (h - 14) / (full - 13)); // a: lids matter less while closing
+    const T = -h / 2, B = h / 2, out = side * (w / 2 + 1), inn = -out, ul = p.ul * a, ula = p.ula * a, ll = p.ll * a, lla = p.lla * a;
+    g.save(); g.translate(x, y); g.beginPath();
+    g.moveTo(out, T - 1 + h * (ul - ula)); g.lineTo(inn, T - 1 + h * (ul + ula)); g.lineTo(inn, B + 1 - h * (ll + lla)); g.quadraticCurveTo(0, B + 1 - h * (ll + 2 * p.llb * a), out, B + 1 - h * (ll - lla)); g.closePath(); g.clip();
+    const rt = Math.min(w * p.rt, h / 2), rb = Math.min(w * p.rb, h / 2);
+    g.fillStyle = rgb(this.col[0]); g.beginPath(); g.roundRect(-w / 2, -h / 2, w, h, [rt, rt, rb, rb]); g.fill();
+    if (h > 26) {
+      const cw = w * .64 * p.core, ch = h * .72 * p.core; g.translate(this.gx * w * .11, this.gy * h * .08); g.fillStyle = rgb(this.col[1]); g.beginPath();
+      if (this.e.shape === "heart") heart(g, cw * .62 * (1 + .12 * Math.max(0, Math.sin(this.t * 7))));
+      else if (this.e.shape === "star") star(g, cw * .62, this.t * 1.5);
+      else g.roundRect(-cw / 2, -ch / 2, cw, ch, Math.min(cw, ch) * .28);
+      g.fill();
+      if (this.e.shape === "swirl") { g.strokeStyle = C.bg; g.lineWidth = 5; g.beginPath(); for (let i = 0; i < 40; i++) { const r = 2 + i * .52, q = i * .32 + this.t * 6; g.lineTo(Math.cos(q) * r, Math.sin(q) * r); } g.stroke(); }
+    }
+    g.restore();
+  }
+}
+function heart(g, r) { g.moveTo(0, r * .95); g.bezierCurveTo(-r * 1.5, -r * .1, -r * .75, -r * 1.15, 0, -r * .35); g.bezierCurveTo(r * .75, -r * 1.15, r * 1.5, -r * .1, 0, r * .95); }
+function star(g, r, a) { for (let i = 0; i < 8; i++) { const q = a + i * Math.PI / 4, d = i % 2 ? r * .42 : r; g.lineTo(Math.cos(q) * d, Math.sin(q) * d); } g.closePath(); }
+
+// ---------- Drawing helpers ----------
+function text(g, s, x, y, size, col = C.text, align = "center", weight = 600) { g.font = `${weight} ${size}px ${FONT}`; g.fillStyle = col; g.textAlign = align; g.textBaseline = "middle"; g.fillText(s, x, y); }
+function box(g, x, y, w, h, r, col) { g.fillStyle = col; g.beginPath(); g.roundRect(x, y, w, h, r); g.fill(); }
+function icon(g, n, x, y, col) { // About 22 px
+  g.save(); g.translate(x, y); g.strokeStyle = g.fillStyle = col; g.lineWidth = 2.4; g.lineCap = g.lineJoin = "round"; const L = (...p) => { g.beginPath(); for (let i = 0; i < p.length; i += 2) g.lineTo(p[i], p[i + 1]); g.stroke(); }, O = (a, b, r, s = 0, e = 7) => { g.beginPath(); g.arc(a, b, r, s, e); g.stroke(); };
+  if (n === "timer") { O(0, 2, 9); L(0, 2, 0, -3); L(-3, -11, 3, -11); }
+  if (n === "alarm") { g.beginPath(); g.moveTo(-9, 6); g.quadraticCurveTo(-6, 3, -6, -2); g.arc(0, -3, 6, Math.PI, 0); g.quadraticCurveTo(6, 3, 9, 6); g.closePath(); g.stroke(); O(0, 8, 2.2, 0, Math.PI); }
+  if (n === "clock") { O(0, 0, 10); L(0, -6, 0, 0, 4, 3); }
+  if (n === "weather") { g.beginPath(); g.arc(-4, 3, 5, Math.PI * .5, Math.PI * 1.45); g.arc(2, -2, 6.5, Math.PI * 1.15, Math.PI * 1.9); g.arc(7, 3.5, 4.5, Math.PI * 1.5, Math.PI * .5); g.closePath(); g.stroke(); }
+  if (n === "chat") { g.beginPath(); g.moveTo(-4, 6); g.lineTo(-8, 10); g.lineTo(-8, 5); g.arc(-6, 1, 4, 2.2, 3.14); g.lineTo(-10, -5); g.arc(-6, -5, 4, 3.14, 4.71); g.lineTo(6, -9); g.arc(6, -5, 4, 4.71, 6.28); g.lineTo(10, 2); g.arc(6, 2, 4, 0, 1.57); g.closePath(); g.stroke(); }
+  if (n === "moon") { g.beginPath(); g.arc(0, 0, 9, .6, 5); g.quadraticCurveTo(-3, 0, 7.4, 5); g.stroke(); }
+  if (n === "settings") { L(-9, -6, 9, -6); L(-9, 0, 9, 0); L(-9, 6, 9, 6); [[4, -6], [-4, 0], [3, 6]].forEach(p => { g.beginPath(); g.arc(...p, 3, 0, 7); g.fill(); }); }
+  if (n === "sound") { L(-9, -3, -5, -3, 0, -8, 0, 8, -5, 3, -9, 3, -9, -3); O(1, 0, 5, -.9, .9); O(1, 0, 9, -.9, .9); }
+  if (n === "wifi" || n === "nowifi") { O(0, 6, 1.4); O(0, 6, 7, -2.3, -.85); O(0, 6, 13, -2.3, -.85); }
+  if (n === "face") { box(g, -9, -7, 7, 13, 2.5, col); box(g, 2, -7, 7, 13, 2.5, col); }
+  if (n === "info") { O(0, 0, 10); L(0, -1, 0, 5); O(0, -5, .6); }
+  if (n === "back") L(4, -8, -4, 0, 4, 8); if (n === "next") L(-3, -6, 3, 0, -3, 6);
+  g.restore();
+}
+function wrap(g, s, max, size, weight = 600) { g.font = `${weight} ${size}px ${FONT}`; const out = []; let l = ""; for (const w of s.split(" ")) { if (g.measureText(l + w).width > max) { out.push(l.trim()); l = ""; } l += w + " "; } out.push(l.trim()); return out; }
+const hit = []; // What can be tapped, filled while drawing
+const zone = (x, y, w, h, f) => hit.push({ x, y, w, h, f });
+
+// ---------- Screens: where the eyes go, and what is drawn with them ----------
+const SCREENS = {
+  face:     { name: "Face", eye: [120, 150, 1], draw(g) {
+    text(g, "10:24", 12, 18, 18, C.dim, "left"); icon(g, "alarm", 222, 18, C.dim);
+    box(g, 96, 306, 48, 5, 2.5, "#35506c"); zone(0, 262, 240, 58, () => go("panel")); } },
+  listen:   { name: "Chat: listening", eye: [120, 92, .86], expr: "listening", draw(g, t) {
+    text(g, "Listening", 120, 196, 20); for (let i = 0; i < 17; i++) { const h = 8 + 34 * Math.abs(Math.sin(t * 5 + i * .8) * Math.sin(i * .37 + t * 1.7)); box(g, 53 + i * 8, 248 - h / 2, 5, h, 2.5, rgb(face.col[0])); } } },
+  think:    { name: "Chat: thinking", eye: [120, 92, .86], expr: "thinking", draw(g, t) {
+    text(g, "Why is the sky blue?", 120, 196, 18, C.dim); for (let i = 0; i < 3; i++) { g.fillStyle = rgb(face.col[0]); g.beginPath(); g.arc(98 + i * 22, 248 - 7 * Math.max(0, Math.sin(t * 6 - i * .7)), 6, 0, 7); g.fill(); } } },
+  answer:   { name: "Chat: answer", eye: [120, 62, .62], expr: "happy", draw(g) {
+    zone(0, 0, 240, 320, () => go("face")); text(g, "Why is the sky blue?", 12, 122, 17, C.dim, "left"); box(g, 6, 138, 228, 176, 14, C.card);
+    wrap(g, "Sunlight has all colours. The air scatters blue light the most, so blue reaches your eyes from everywhere!", 204, 19).forEach((l, i) => text(g, l, 18, 162 + i * 26, 19, i < 3 ? C.text : C.dim, "left")); } },
+  panel:    { name: "Quick panel", eye: [120, 58, .60], draw(g) {
+    box(g, 0, 112, 240, 220, 18, "#0e1f34"); box(g, 98, 118, 44, 4, 2, "#48647f"); zone(0, 0, 240, 128, () => go("face"));
+    box(g, 6, 130, 228, 48, 14, C.card); g.save(); g.beginPath(); g.roundRect(6, 130, 228, 48, 14); g.clip(); g.fillStyle = "#08697c"; g.fillRect(6, 130, 137, 48); g.restore(); icon(g, "sound", 30, 154, C.text); text(g, "60%", 218, 154, 18, C.text, "right");
+    [["timer", "Timer", "5 min", "timer"], ["alarm", "Alarm", "07:00", "ring"], ["clock", "Clock", "", "clock"], ["chat", "Chat", "", "answer"], ["moon", "Quiet", "Off", null], ["settings", "Settings", "", "settings"]].forEach(([ic, n, v, to], i) => {
+      const x = 6 + i % 3 * 78, y = 184 + (i / 3 | 0) * 67; box(g, x, y, 72, 62, 14, C.card); icon(g, ic, x + 36, y + 20, i === 0 || i === 1 ? C.ok : C.text); text(g, v || n, x + 36, y + 46, 16, C.text); if (to) zone(x, y, 72, 62, () => go(to)); }); } },
+  clock:    { name: "Clock", eye: [120, 66, .55], draw(g) {
+    text(g, "10:24", 120, 172, 76, C.text, "center", 700); text(g, "Sunday 27 December", 120, 226, 18, C.dim); box(g, 6, 254, 228, 58, 14, C.card); icon(g, "weather", 34, 283, C.warn); text(g, "27\u00b0  Partly cloudy", 58, 283, 18, C.text, "left"); zone(0, 0, 240, 250, () => go("face")); zone(0, 254, 240, 66, () => go("weather")); } },
+  weather:  { name: "Weather", eye: [176, 100, .42], expr: "happy", draw(g) {
+    head(g, "Weather"); text(g, "27\u00b0", 18, 104, 56, C.text, "left", 700); text(g, "Partly cloudy", 18, 148, 18, C.dim, "left");
+    [["Feels like", "30\u00b0"], ["Humidity", "78%"], ["Wind", "11 km/h"]].forEach(([a, b], i) => { box(g, 6, 172 + i * 49, 228, 44, 12, C.card); text(g, a, 20, 194 + i * 49, 18, C.dim, "left"); text(g, b, 220, 194 + i * 49, 18, C.text, "right"); }); } },
+  timer:    { name: "Timer", eye: [120, 130, .46], draw(g, t) {
+    head(g, "Timer"); g.lineWidth = 12; g.lineCap = "round"; g.strokeStyle = C.card2; g.beginPath(); g.arc(120, 150, 86, 0, 7); g.stroke(); g.strokeStyle = rgb(face.col[0]); g.beginPath(); g.arc(120, 150, 86, -Math.PI / 2, -Math.PI / 2 + Math.PI * 1.3); g.stroke();
+    text(g, "3:14", 120, 186, 40, C.text, "center", 700); box(g, 6, 262, 111, 50, 14, C.card); text(g, "+1 min", 61, 287, 18); box(g, 123, 262, 111, 50, 14, C.card); text(g, "Stop", 178, 287, 18, C.bad); } },
+  ring:     { name: "Alarm rings", eye: [120, 84, .84], expr: "excited", draw(g) {
+    text(g, "07:00", 120, 176, 50, C.text, "center", 700); box(g, 6, 210, 228, 50, 16, rgb(face.col[0])); text(g, "Snooze 10 min", 120, 235, 20, C.ink, "center", 700); box(g, 6, 266, 228, 48, 16, C.card2); text(g, "Stop", 120, 290, 20); zone(0, 200, 240, 120, () => go("face")); } },
+  settings: { name: "Settings", eye: [198, 27, .24], draw(g) {
+    head(g, "Settings"); [["wifi", "Connection", "Online", C.ok], ["face", "Face", "New look", C.dim], ["sound", "Sound, touch", "60%", C.dim], ["clock", "Clock, weather", "", C.dim], ["info", "System", "", C.dim]].forEach(([ic, n, v, c], i) => {
+      const y = 54 + i * 53; box(g, 6, y, 228, 48, 13, C.card); icon(g, ic, 28, y + 24, rgb(face.col[0])); text(g, n, 48, y + 24, 18, C.text, "left"); if (v) text(g, v, 209, y + 24, 16, c, "right"); icon(g, "next", 221, y + 24, C.dim); if (ic === "face") zone(6, y, 228, 48, () => go("look")); }); } },
+  look:     { name: "Settings: face", eye: [120, 92, .62], draw(g) {
+    head(g, "Face"); text(g, "Eye colour", 12, 146, 18, C.dim, "left"); Object.keys(EYE_COLOURS).forEach((n, i) => { const x = 6 + i * 46; if (n === eyeColour) { g.strokeStyle = C.text; g.lineWidth = 2; g.beginPath(); g.roundRect(x + 1, 161, 42, 42, 12); g.stroke(); } box(g, x + 5, 165, 34, 34, 9, rgb(EYE_COLOURS[n][0])); zone(x, 158, 46, 48, () => { eyeColour = n; }); });
+    [["Theme", "New"], ["Liveliness", "Normal"]].forEach(([a, b], i) => { box(g, 6, 214 + i * 52, 228, 47, 13, C.card); text(g, a, 18, 238 + i * 52, 18, C.text, "left"); text(g, b, 222, 238 + i * 52, 18, rgb(face.col[0]), "right"); }); } },
+};
+function head(g, title) { box(g, 6, 5, 48, 43, 12, C.card); icon(g, "back", 30, 27, C.text); text(g, title, 64, 27, 20, C.text, "left"); zone(0, 0, 60, 52, () => go(screen === "look" ? "settings" : "panel")); }
+
+// ---------- The live screen ----------
+let face = new Face(), screen = "face", pos = [...SCREENS.face.eye], slide = 1, script = [];
+function go(name) { if (name === screen) return; screen = name; slide = 0; script = []; face.set(SCREENS[name].expr || "neutral"); face.blink(); }
+function play(steps) { if (screen !== "face") go("face"); face.set("neutral"); let at = face.t; script = steps.map(([wait, f]) => ({ at: at += wait, f })); }
+const S = n => () => face.set(n), LOOK = (x, y) => () => { face.look(x, y); face.nextLook = face.t + 1.5; }, JUMP = v => () => { face.jumpV = v; };
+const REACTIONS = {
+  "Tap": [[0, () => { face.set("wink"); face.jumpV = -260; }], [.7, S("happy")], [1.4, S("neutral")]],
+  "Three taps": [[0, S("excited")], [2.2, S("wink")], [.6, S("neutral")]],
+  "Petting": [[0, S("happy")], [1.5, () => { face.set("asleep"); }], [1.6, S("love")], [2.2, S("neutral")]],
+  "Picked up": [[0, () => { face.set("scared"); face.jumpV = 420; }], [.9, S("curious")], [1.0, LOOK(-.8, .8)], [1.0, S("happy")], [1.2, S("neutral")]],
+  "Shaken": [[0, S("dizzy")], [2.4, S("angry")], [.2, () => face.blink()], [1.4, S("neutral")]],
+  "Loud noise": [[0, () => { face.set("scared"); face.jumpV = -620; }], [.5, LOOK(-1, -.2)], [.5, LOOK(1, -.2)], [.7, S("suspicious")], [1.4, S("neutral")]],
+  "Guard mode, someone moves it": [[0, S("suspicious")], [1.8, S("furious")], [2.2, S("suspicious")], [1.6, S("neutral")]],
+  "Bored": [[0, LOOK(-1, .3)], [1, LOOK(1, -.4)], [1, S("curious")], [1.3, S("confused")], [1.3, S("neutral")]],
+  "Falls asleep, wakes up": [[0, S("sleepy")], [1.6, S("neutral")], [.4, S("sleepy")], [1.4, S("asleep")], [3, () => { face.set("scared"); face.jumpV = -420; }], [.5, S("sleepy")], [.9, S("happy")], [1.2, S("neutral")]],
+};
+const cv = document.getElementById("robot"), G = cv.getContext("2d"); let last = 0;
+function frame(now) {
+  const dt = Math.min(.033, (now - last) / 1000 || .016); last = now; face.step(dt);
+  while (script.length && face.t >= script[0].at) script.shift().f();
+  const s = SCREENS[screen], q = Math.min(1, dt * 11); for (let i = 0; i < 3; i++) pos[i] = mix(pos[i], s.eye[i], q); slide = mix(slide, 1, q);
+  hit.length = 0; G.fillStyle = C.bg; G.fillRect(0, 0, 240, 320); G.save(); G.translate(0, (1 - slide) * (screen === "face" ? 0 : 200)); s.draw(G, face.t); G.restore(); face.draw(G, ...pos);
+  requestAnimationFrame(frame);
+}
+let press = null;
+const at = ev => { const r = cv.getBoundingClientRect(), b = (r.width - cv.clientWidth) / 2; return [(ev.clientX - r.left - b) * 240 / cv.clientWidth, (ev.clientY - r.top - b) * 320 / cv.clientHeight]; };
+cv.onpointerdown = ev => { press = { p: at(ev), moved: 0, t: face.t }; cv.setPointerCapture(ev.pointerId); if (screen === "face") { const [x, y] = press.p; if (y > 90 && y < 215) { if (x < 105) face.poke[0] = 1; else if (x > 135) face.poke[1] = 1; } } };
+cv.onpointermove = ev => { if (!press) return; const [x, y] = at(ev); press.moved = Math.max(press.moved, Math.hypot(x - press.p[0], y - press.p[1])); if (screen === "face" && press.moved > 25 && face.name !== "happy" && y < 262) { face.poke = [0, 0]; script = []; face.set("happy"); } };
+cv.onpointerup = () => { if (!press) return; const [x, y] = press.p, h = press.moved < 12 && [...hit].reverse().find(z => x >= z.x && x < z.x + z.w && y >= z.y && y < z.y + z.h); face.poke = [0, 0]; if (h) h.f(); else if (screen === "face" && press.moved > 25) face.set("neutral"); press = null; };
+function buttons(id, list) { for (const [label, f] of list) { const b = document.createElement("button"); b.textContent = label; b.onclick = f; document.getElementById(id).append(b); } }
+buttons("screens", Object.keys(SCREENS).map(k => [SCREENS[k].name, () => go(k)]));
+buttons("expressions", Object.keys(EXPR).map(k => [EXPR[k].name, () => { if (screen !== "face") go("face"); script = []; face.set(k); }]));
+buttons("reactions", Object.keys(REACTIONS).map(k => [k, () => play(REACTIONS[k])]));
+buttons("colours", Object.keys(EYE_COLOURS).map(n => [n, () => { eyeColour = n; }]));
+
+// ---------- Pictures for the plan: index.html?sheet=expressions or ?sheet=screens ----------
+const sheet = new URLSearchParams(location.search).get("sheet");
+if (sheet) {
+  document.body.className = "sheet"; document.body.style.background = C.bg; const c = document.createElement("canvas"), g = c.getContext("2d"); c.id = "sheet"; c.style.display = "block"; document.body.append(c);
+  const settle = (name, sec) => { face = new Face(); face.set(name); face.nextBlink = 99; for (let i = 0; i < sec * 60; i++) face.step(1 / 60); if (name === "neutral") { face.gx = face.gy = face.tx = face.ty = 0; } return face; };
+  if (sheet === "expressions") {
+    const names = Object.keys(EXPR).filter(n => n !== "listening" && n !== "thinking"); c.width = 5 * 200; c.height = 3 * 176; g.fillStyle = C.bg; g.fillRect(0, 0, c.width, c.height);
+    names.forEach((n, i) => { const x = i % 5 * 200, y = (i / 5 | 0) * 176; g.strokeStyle = "#16304a"; g.strokeRect(x + .5, y + .5, 200, 176); settle(n, 1.45).draw(g, x + 100, y + 76, .86); text(g, EXPR[n].name, x + 100, y + 156, 17, C.text); });
+  } else {
+    const names = ["face", "listen", "answer", "panel", "clock", "weather", "timer", "ring", "settings", "look"]; c.width = 5 * 256 + 16; c.height = 2 * 366 + 8; g.fillStyle = "#1b222c"; g.fillRect(0, 0, c.width, c.height);
+    names.forEach((n, i) => { const s = SCREENS[n]; screen = n; settle(s.expr || "neutral", 1.45); g.save(); g.translate(16 + i % 5 * 256, 10 + (i / 5 | 0) * 366); g.beginPath(); g.rect(0, 0, 240, 320); g.clip(); g.fillStyle = C.bg; g.fillRect(0, 0, 240, 320); s.draw(g, 1.45); face.draw(g, ...s.eye); g.restore(); text(g, s.name, 136 + i % 5 * 256, 346 + (i / 5 | 0) * 366, 16, "#e6edf3"); });
+  }
+} else requestAnimationFrame(frame);
+</script>
+</body>
+</html>
