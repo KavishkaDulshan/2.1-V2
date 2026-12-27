@@ -223,6 +223,8 @@ void SettingsUI::handleDisplayTap(int16_t x, int16_t y) {
         if (index < CLOCK_COLOR_COUNT) setClockColor(CLOCK_COLORS[index].color);
     } else if (rowAt(y) == 3) {
         openMenu(LEVEL_STATUS_BAR);
+    } else if (y >= BUTTON_Y) {
+        setTheme(getTheme() == Theme::CLASSIC ? Theme::NEW : Theme::CLASSIC);
     }
 }
 
@@ -356,6 +358,7 @@ void SettingsUI::drawDisplayMenu() {
 
     drawRow(3, "Status bar", 180, COLOR_TILE);
     drawText(">", 218, ROW_Y + 3 * ROW_PITCH + ROW_H / 2, FONT_BOLD, COLOR_DIM);
+    drawButton(6, BUTTON_Y, 228, BUTTON_H, getTheme() == Theme::CLASSIC ? "Theme: Classic" : "Theme: New", COLOR_TILE);
 }
 
 void SettingsUI::drawStatusBarMenu() {

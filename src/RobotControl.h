@@ -14,6 +14,10 @@ void setVibration(bool enabled);
 bool isVibrationOn();
 
 // --- Display ---
+enum class Theme { CLASSIC, NEW };
+
+void setTheme(Theme theme);
+Theme getTheme();
 void setClockMode(bool enabled);
 void setClockColor(uint16_t color); // RGB565
 void setStatusBar(bool enabled, bool showWifi, bool showTime);

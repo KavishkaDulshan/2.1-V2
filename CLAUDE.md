@@ -60,6 +60,14 @@ There are no tests: `test/` holds only the PlatformIO README. Changes are verifi
 
 **Screen (240x320).** The normal view is split: `RobotEyes` draws a 240x128 sprite at the top and `ChatUI` a 240x192 sprite below it. While the robot rings, `ChatUI` shows the Snooze and Stop buttons instead of the messages. `ClockUI` and the settings pages are full-screen and replace both. Routing is at the end of `loop()`. Allocate sprites in PSRAM with `setPsram(true)`: using internal RAM previously made `llmTask` creation fail silently.
 
+**Two themes.** `theme` in `main.cpp` chooses the main view: Classic (`RobotEyes`, described above) or New (`src/nova/`). `UI_REVAMP_PLAN.md` is the plan for New, which is built in stages; what it does not have yet (chat, clock, settings pages) is still shared with Classic. Classic must keep looking and behaving as it does, so do not change its files for the New theme.
+- `RobotEyes` stays the robot's state (emotion, time, `isListening`, ...) in both themes. `FaceScreen::wantedExpression()` turns it into an expression.
+- `Expressions.h` holds each expression as a set of numbers, `Face` moves the eyes towards them with springs, `FaceRenderer` calculates their pixels, and `FaceScreen` puts face, text and icons on the display. Only `loop()` may use them.
+- `FaceRenderer` sends rows with DMA while it calculates the next ones. Keep divisions, `sqrtf()` and `double` (Arduino's `PI` is one) out of its loops: they run in software and cost most of the frame rate.
+- `FaceScreen` sends only the parts of its 240x320 PSRAM canvas that changed. After anything else has been on the display, call `show()`.
+- The eyes have the whole screen. While the chat is used (`FaceScreen::setChatOpen`) they move up and `ChatUI` appears below.
+- `ui_preview/index.html` shows the whole design in a browser, with the same numbers.
+
 **Memory.** Large buffers go in PSRAM and large JSON documents on the heap. Task stacks are tight.
 
 **Wi-Fi.** `loop()` retries the saved network every 10 s, which aborts a scan or join in progress, so it is skipped while `wifiSetupUI.isBusy()`. `WifiSetupUI` hands over credentials only after it has connected with them.
@@ -74,7 +82,7 @@ There are no tests: `test/` holds only the PlatformIO README. Changes are verifi
 - `WelcomeUI` is the guide for a new robot. It only links to the setup pages. `setup()` opens it while the NVS entry `welcome` is true, or when there is neither that entry nor a saved network.
 - `PhoneKeyServer` (used by `ApiKeyUI`) is an `esp_http_server` page where a phone can paste the AI key. It is plain HTTP, so it must only run while its QR code is on the screen, and its random path must not be logged. Its handlers run in the server's task and may only touch what `_mutex` protects. `CONFIG_HTTPD_MAX_REQ_HDR_LEN` is raised because phone browsers send more than the default 512 bytes of headers.
 
-Settings live in the NVS namespace `robot`: `ssid`, `pass`, `groq_key`, `city`, `city_lat`, `city_lon`, `tz_offset`, `alarm`, `alarm_rep`, `clk_col`, `clk_mode`, `vol`, `vibe`, `sb_en`, `sb_wifi`, `sb_time`, `welcome`. `factoryReset()` clears it and the Wi-Fi driver's own copy of the network; only the menu's System page calls it.
+Settings live in the NVS namespace `robot`: `ssid`, `pass`, `groq_key`, `city`, `city_lat`, `city_lon`, `tz_offset`, `alarm`, `alarm_rep`, `clk_col`, `clk_mode`, `vol`, `vibe`, `sb_en`, `sb_wifi`, `sb_time`, `theme`, `welcome`. `factoryReset()` clears it and the Wi-Fi driver's own copy of the network; only the menu's System page calls it.
 
 The alarm is a minute of the day compared with the *displayed* time, which uses the weather city's UTC offset. A snoozing alarm is only kept in RAM. The alarm and a finished timer both call `startRinging()`. While `isRinging` is set, `loop()` forces `ALARM_RINGING` after all other emotion logic, and shows the face over an open page without closing it.
 
@@ -88,6 +96,7 @@ From the wake word until a moment after the answer, `chatActive` is set and the 
 
 A new emotion has to be added in each of these places:
 - the `Emotion` enum, plus `setEmotion`, `update` and `draw`/`drawEye` in `RobotEyes`
+- `FaceScreen::wantedExpression()`, for the New theme
 - the emotion switch and the allowed-tag list in the `llmTask` prompt (`main.cpp`)
 - the tag parser in `_llm_stream_event_handler` (`GroqClient.cpp`)
 - optionally, the vibration patterns in `loop()`

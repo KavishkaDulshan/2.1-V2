@@ -26,6 +26,7 @@
 #include "RobotVoice.h"
 #include "MultiNet.h"
 #include "SpeechDetector.h"
+#include "nova/FaceScreen.h"
 
 // --- UTILITY CONFIG ---
 const char* ntpServer = "pool.ntp.org";
@@ -92,6 +93,8 @@ Adafruit_MPU6050 mpu;
 RobotEyes eyes;
 ChatUI chatUI;
 ClockUI clockUI;
+FaceScreen faceScreen; // The face of the New theme
+Theme theme = Theme::CLASSIC;
 SettingsUI settingsUI;
 WifiSetupUI wifiSetupUI;
 SpeechDetector speechDetector;
@@ -449,6 +452,51 @@ void factoryReset() {
     WiFi.disconnect(true, true); // The Wi-Fi driver keeps its own copy of the network
     delay(2000);
     ESP.restart();
+}
+
+void setTheme(Theme newTheme) {
+    theme = newTheme;
+    preferences.putUChar("theme", (uint8_t)theme);
+}
+
+Theme getTheme() {
+    return theme;
+}
+
+// After a page or the clock. The New theme fills the display itself
+static void clearDisplay() {
+    if (theme == Theme::CLASSIC) display.fillScreen(TFT_BLACK);
+    chatUI.forceRedraw();
+}
+
+// The main view of the New theme: the eyes, and below them the chat while it is used
+static void drawNewFace(bool isTouched, bool isPress, int16_t x, int16_t y) {
+    static const unsigned long CHAT_OPEN_MS = 10000;
+    static unsigned long lastChatMs = 0; // So the chat is also open for a moment after the start, for its first messages
+    static bool isChatTouched = false, isEyeTouched = false; // By where the touch began, so a swipe across the eyes is no poke
+
+    if (isPress) {
+        isChatTouched = faceScreen.isChatOpen() && y >= FaceScreen::CHAT_Y;
+        isEyeTouched = !isChatTouched && faceScreen.eyeAt(x, y) != 0;
+    } else if (!isTouched) {
+        isChatTouched = isEyeTouched = false;
+    }
+
+    if (chatActive || isChatTouched) lastChatMs = millis();
+    bool isChatOpen = chatActive || isRinging || savedSsid == "" || millis() - lastChatMs < CHAT_OPEN_MS;
+    if (isChatOpen && !faceScreen.isChatOpen()) chatUI.forceRedraw();
+    faceScreen.setChatOpen(isChatOpen);
+
+    bool canPoke = isEyeTouched && (eyes.getEmotion() == NEUTRAL || eyes.getEmotion() == GUARDING);
+    int pokedEye = canPoke ? faceScreen.eyeAt(x, y) : 0;
+    eyes.setPokedEye(pokedEye); // Counts them, too many make the robot angry
+    faceScreen.face.setPokedEye(pokedEye);
+
+    faceScreen.draw();
+    if (isChatOpen) {
+        chatUI.update(isChatTouched, y);
+        chatUI.draw();
+    }
 }
 
 static void openPage(TouchPage* page, bool isTouched) {
@@ -939,6 +987,8 @@ void setup() {
   clockUI.init(&display);
   pageSprite.setPsram(true);
   pageSprite.createSprite(240, 320);
+  faceScreen.init(&display);
+  theme = preferences.getUChar("theme", 0) == (uint8_t)Theme::NEW ? Theme::NEW : Theme::CLASSIC;
   settingsUI.init(&pageSprite);
   wifiSetupUI.init(&pageSprite);
   citySetupUI.init(&pageSprite);
@@ -1126,6 +1176,7 @@ void loop() {
   float totalAccel = sqrt(pow(a.acceleration.x,2) + pow(a.acceleration.y,2) + pow(a.acceleration.z,2));
   float totalGyro  = sqrt(pow(g.gyro.x,2)  + pow(g.gyro.y,2)  + pow(g.gyro.z,2));
   eyes.setEyeOffset(-a.acceleration.x * 1.5, a.acceleration.y * 1.5);
+  faceScreen.face.setTilt(-a.acceleration.x * 1.5, a.acceleration.y * 1.5);
 
   // Tell the eye system whether the MPU is actively providing tilt data
   // so idle gaze drift doesn't fight with real physical motion
@@ -1491,7 +1542,9 @@ void loop() {
       }
   }
 
-  // The menu opens with its button, or with a swipe from the left or right edge
+  // The menu opens with its button, or with a swipe from the left or right edge.
+  // In the New theme the whole lower end of the screen is the button, and a swipe up from there works too
+  bool hasMenuBar = theme == Theme::NEW && !faceScreen.isChatOpen() && eyes.getEmotion() != CLOCK_MODE;
   static bool isMenuPressed = false;
   static int16_t menuPressX = 0, menuPressY = 0;
   static unsigned long menuTouchMs = 0;
@@ -1499,10 +1552,14 @@ void loop() {
       isMenuPressed = false;
   } else if (isScreenTouched) {
       if (!wasScreenTouched && millis() - menuTouchMs > 40) { // The panel drops out briefly mid-press
-          isMenuPressed = (tx >= 192 && ty >= 84 && ty < 146); // Larger than the button, to make it easy to hit
+          isMenuPressed = hasMenuBar ? ty >= FaceScreen::BAR_TOUCH_Y
+                                     : (tx >= 192 && ty >= 84 && ty < 146); // Larger than the button, to make it easy to hit
           menuPressX = tx;
           menuPressY = ty;
-      } else if (abs(tx - menuPressX) > 15 || abs(ty - menuPressY) > 15) {
+      } else if (isMenuPressed && hasMenuBar && menuPressY - ty > 40) {
+          isMenuPressed = false;
+          openPage(&settingsUI, true);
+      } else if (abs(tx - menuPressX) > 15 || (!hasMenuBar && abs(ty - menuPressY) > 15)) {
           isMenuPressed = false;
       }
       menuTouchMs = millis();
@@ -1533,8 +1590,7 @@ void loop() {
   static bool wasRinging = false;
   if (isRinging != wasRinging && activePage != nullptr) {
       if (isRinging) {
-          display.fillScreen(TFT_BLACK);
-          chatUI.forceRedraw();
+          clearDisplay();
       } else {
           activePage->forceRedraw();
       }
@@ -1543,6 +1599,8 @@ void loop() {
   if (isRinging && activePage != nullptr) activePage->update(false, 0, 0); // Keeps a Wi-Fi join or search going
 
   // ================= UI ROUTING =================
+  static bool wasNewFaceShown = false;
+  bool isNewFaceShown = false;
   if (activePage != nullptr && !isRinging) {
       if (isScreenTouched) lastInteractionTime = millis(); // Don't fall asleep while someone is typing
 
@@ -1573,8 +1631,7 @@ void loop() {
               if (!activePage->wantsToClose()) break;
               if (activePage == &settingsUI || activePage == &welcomeUI) {
                   activePage = nullptr;
-                  display.fillScreen(TFT_BLACK);
-                  chatUI.forceRedraw();
+                  clearDisplay();
               } else {
                   openPage(linkingPage, isScreenTouched);
               }
@@ -1587,8 +1644,7 @@ void loop() {
       bool isClockMode = (eyes.getEmotion() == CLOCK_MODE);
       
       if (wasClockMode && !isClockMode) {
-          display.fillScreen(TFT_BLACK);
-          chatUI.forceRedraw();
+          clearDisplay();
       } else if (!wasClockMode && isClockMode) {
           display.fillScreen(TFT_BLACK);
       }
@@ -1613,6 +1669,10 @@ void loop() {
           }
           
           clockUI.draw(eyes, weatherCity);
+      } else if (theme == Theme::NEW) {
+          isNewFaceShown = true;
+          if (!wasNewFaceShown) faceScreen.show(); // A page or the clock was here
+          drawNewFace(isScreenTouched, isScreenTouched && !wasScreenTouched, tx, ty);
       } else {
           eyes.draw(&sprite);
 
@@ -1658,6 +1718,8 @@ void loop() {
       }
   }
 
+  wasNewFaceShown = isNewFaceShown;
+
   // Final State Propagation for next loop iteration
   wasScreenTouched = isScreenTouched;
 
@@ -1680,6 +1742,7 @@ bool processCameraData() {
           float x = xStr.toInt() / 100.0; 
           float y = yStr.toInt() / 100.0;
           eyes.lookAt(x, y);
+          faceScreen.face.lookAt(x, y);
           detected = true;
         }
       }

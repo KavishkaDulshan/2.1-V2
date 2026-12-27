@@ -176,7 +176,13 @@ Quiet mode means dark eyes, no vibration and no sound except the alarm.
 | Asleep | 0.3 ms | 4.5 ms |
 | Small eyes in the settings | 0.1 ms | 0.4 ms |
 
-Goal: 50 pictures a second for the eyes (today about 44), 25 or more while a panel slides, and nothing sent while nothing moves. How long the chip needs to *draw* the eyes with smooth edges is not known yet. Stage 1 measures that first.
+Goal: 50 pictures a second for the eyes (Classic about 43), 25 or more while a panel slides, and nothing sent while nothing moves.
+
+**Measured in stage 1:** 58 to 62 pictures a second in every expression, 46 while dizzy. The program aims at 60. The first version made only 26 to 45. Three things made it fast:
+
+- Every shape is a formula for the distance to its edge, so the drawing jumps from edge to edge and calculates only the pixels there. A test on the PC compares this with drawing pixel by pixel.
+- One small buffer is sent while the next rows are being calculated, so sending costs almost no time. Later screens should do the same.
+- Divisions, `sqrtf()` and everything with `double` (also Arduino's `PI`) run in software on this chip. They must stay out of the loops.
 
 **Memory**
 
@@ -184,9 +190,9 @@ Goal: 50 pictures a second for the eyes (today about 44), 25 or more while a pan
 | :--- | ---: | :--- |
 | Program storage | 880 KB | 100 to 200 KB with fonts (estimate) |
 | Slow memory (PSRAM) | several MB | about 300 KB (estimate) |
-| Fast memory | 36 KB at the lowest point | 8 KB for two line buffers |
+| Fast memory | 36 KB at the lowest point | 4 KB for two line buffers (built in stage 1) |
 
-Fast memory is the tight one. If 8 KB is too much, the line buffers can be halved.
+Fast memory is the tight one. In stage 1 it never fell below 45 KB, also during a spoken chat.
 
 **Fonts:** a rounded open font (OFL licence) as smooth VLW fonts in 16, 18, 24 and 50 px, and digits only in 76 px.
 
@@ -196,7 +202,7 @@ Each stage is built on its own git branch, tested on the robot by me, and then t
 
 | Stage | What you get | How it is checked |
 | :--- | :--- | :--- |
-| **1. Eyes** | Theme switch, the new eyes with all expressions, blinks and gaze. Chat and menus still look like Classic | Pictures a second, memory, 60 Classic screens identical |
+| **1. Eyes** (built, waiting for your verdict) | Theme switch, the new eyes with all expressions, blinks and gaze. Chat and menus still look like Classic | Pictures a second, memory, 60 Classic screens identical |
 | **2. Reactions** | All reactions, mood, liveliness, listening, thinking and speaking eyes | Each event triggered by software, then by hand. No petting that turns into a chat |
 | **3. Daily screens** | Quick panel, chat, clock, weather, timer, ringing, quiet mode | Simulated touches on every button, alarm and timer over an open screen |
 | **4. Settings** | New settings and new colours for Wi-Fi, city, AI key, keyboard and welcome guide | The same tests as when those pages were built |
@@ -209,7 +215,7 @@ Classic works at every stage, so there is always a way back.
 | Risk | What we do |
 | :--- | :--- |
 | Eyes without pupils feel cold | You judge them on the robot after stage 1. A pupil is a small change |
-| Drawing smooth eyes is too slow | Measured first. Way out: smooth only the edges, or 40 pictures a second |
+| Drawing smooth eyes is too slow | Solved in stage 1, see section 8 |
 | Dark blue looks grey on this display, because its light is always fully on | Compare with black in stage 1 |
 | Too little fast memory for chat and TLS | Measured in every stage during a real chat |
 | Classic breaks while its logic is moved | The comparison in section 7, before anything else is built |
