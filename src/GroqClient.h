@@ -36,6 +36,7 @@ public:
 
     static volatile bool is_tts_playing;
     static volatile float tts_level; // Loudness of the voice that is heard now, 0 to 1
+    static volatile float tts_progress; // How much of the text has been heard, 0 to 1
 
 private:
     static const uint32_t WAV_LENGTH_UNKNOWN = 0xFFFFFFFF - 36; // So that the length of the whole file fits as well

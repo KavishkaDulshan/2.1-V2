@@ -33,6 +33,7 @@ struct Senses {
     float voiceLevel = 0;         // 0 to 1, of whoever speaks in the chat
     int hour = 12;
     Liveliness liveliness = Liveliness::NORMAL;
+    ExpressionId calmLook = ExpressionId::CALM; // While it has nothing else to show
 };
 
 // Decides how the New theme's face reacts. loop() still owns what the robot does (chat, guard mode, sleep, ringing), as in

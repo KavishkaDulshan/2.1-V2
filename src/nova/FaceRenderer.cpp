@@ -10,31 +10,6 @@ static const int MAX_WIDTH = 240;
 static const int BUFFER_PIXELS = 960; // At least one row
 DMA_ATTR static uint16_t sendBuffers[2][BUFFER_PIXELS];
 
-// ================= BOX =================
-
-bool Box::touches(const Box& other) const {
-    return !isEmpty() && !other.isEmpty() && x0 < other.x1 && other.x0 < x1 && y0 < other.y1 && other.y0 < y1;
-}
-
-void Box::add(const Box& other) {
-    if (other.isEmpty()) return;
-    if (isEmpty()) {
-        *this = other;
-        return;
-    }
-    x0 = min(x0, other.x0);
-    y0 = min(y0, other.y0);
-    x1 = max(x1, other.x1);
-    y1 = max(y1, other.y1);
-}
-
-void Box::clip(const Box& limits) {
-    x0 = max(x0, limits.x0);
-    y0 = max(y0, limits.y0);
-    x1 = min(x1, limits.x1);
-    y1 = min(y1, limits.y1);
-}
-
 // ================= SHAPES =================
 // Each one tells how far away its edge is, in pixels, negative inside. Being too small is allowed, except close
 // to the edge. So the loop over the pixels can jump to the next edge, and calculates only the pixels there
@@ -123,12 +98,12 @@ static inline float swirl(float x, float y, float turn, float scale, float perSc
 
 // ================= DRAWING =================
 
-void FaceRenderer::init(lgfx::LGFX_Device* display, LGFX_Sprite* canvas, uint32_t background) {
+void FaceRenderer::init(lgfx::LGFX_Device* display, LGFX_Sprite* content, LGFX_Sprite* shown, uint32_t background) {
     _display = display;
-    _canvas = canvas;
+    _content = content;
+    _shown = shown;
     _background = background;
 }
-
 void FaceRenderer::prepare(const FacePose& pose, float centerX, float centerY, float scale) {
     float s = scale * pose.scale;
     _scale = s;
@@ -314,28 +289,30 @@ void FaceRenderer::sendRows(const Box& box, int firstRow, int rows) {
     _buffer = 1 - _buffer;
 }
 
-Box FaceRenderer::render(const Box& box, bool send) {
-    Box changed;
+void FaceRenderer::render(const Box& box, int slide, bool sendAll) {
     uint16_t row[MAX_WIDTH];
-    int width = box.x1 - box.x0;
+    int width = box.width();
     size_t bytes = width * sizeof(uint16_t);
-    uint16_t* target = (uint16_t*)_canvas->getBuffer() + box.y0 * _canvas->width() + box.x0;
+    const uint16_t* content = (const uint16_t*)_content->getBuffer() + box.x0;
+    uint16_t* shown = (uint16_t*)_shown->getBuffer() + box.y0 * _shown->width() + box.x0;
 
     int firstRow = 0, rows = 0, changedRows = 0; // In the buffer. The last ones may be unchanged
-    for (int y = box.y0; y < box.y1; y++, target += _canvas->width()) {
-        for (int x = box.x0; x < box.x1; x++) row[x] = _plain[0];
+    _display->startWrite();
+    for (int y = box.y0; y < box.y1; y++, shown += _shown->width()) {
+        if (y >= slide) {
+            memcpy(row + box.x0, content + (y - slide) * _content->width(), bytes);
+        } else {
+            for (int x = box.x0; x < box.x1; x++) row[x] = _plain[0];
+        }
         for (const Eye& eye : _eyes) {
             if (y < eye.box.y0 || y >= eye.box.y1) continue;
             int x0 = max(box.x0, eye.box.x0), x1 = min(box.x1, eye.box.x1);
             if (x0 < x1) renderEyeRow(eye, y, x0, x1, row);
         }
 
-        bool isSame = memcmp(target, row + box.x0, bytes) == 0;
-        if (!isSame) {
-            memcpy(target, row + box.x0, bytes);
-            changed.add(Box(box.x0, y, box.x1, y + 1));
-        }
-        if (!send || (isSame && rows == 0)) continue;
+        bool isSame = !sendAll && memcmp(shown, row + box.x0, bytes) == 0;
+        if (isSame && rows == 0) continue;
+        if (!isSame) memcpy(shown, row + box.x0, bytes);
 
         if (rows == 0) firstRow = y;
         memcpy(sendBuffers[_buffer] + rows * width, row + box.x0, bytes);
@@ -347,30 +324,22 @@ Box FaceRenderer::render(const Box& box, bool send) {
         }
     }
     sendRows(box, firstRow, changedRows);
-    return changed;
+    _display->endWrite(); // Waits for the last rows
 }
 
-Box FaceRenderer::draw(const FacePose& pose, float centerX, float centerY, float scale, const Box& limits, bool send) {
+void FaceRenderer::setEyes(const FacePose& pose, float centerX, float centerY, float scale, Box boxes[2]) {
     prepare(pose, centerX, centerY, scale);
 
     // The old eyes have to go as well
-    Box boxes[2];
     for (int i = 0; i < 2; i++) {
         boxes[i] = _last[i];
         _last[i] = _eyes[i].box;
-        _last[i].clip(limits);
+        _last[i].clip(WHOLE_SCREEN);
         if (_last[i].isEmpty()) _last[i] = Box();
         boxes[i].add(_last[i]);
-        boxes[i].clip(limits);
     }
     if (boxes[0].touches(boxes[1])) {
         boxes[0].add(boxes[1]);
         boxes[1] = Box();
     }
-
-    Box changed;
-    if (send) _display->startWrite();
-    for (const Box& box : boxes) if (!box.isEmpty()) changed.add(render(box, send));
-    if (send) _display->endWrite(); // Waits for the last rows
-    return changed;
 }

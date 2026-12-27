@@ -11,6 +11,9 @@ const int ROBOT_VOICE_RATE = 24000; // Mono, 16 bit
 bool robotVoiceStart();
 bool isRobotVoiceReady();
 
+// Samples of the whole text that is being spoken now. An estimate, until all of it has been made
+uint32_t robotVoiceLength();
+
 // Makes the sound for the text and gives it to play() in small parts. Returns when all of it has been made.
 // Only one task may call this. play() may wait, for example until there is space in a buffer
 bool robotVoiceSpeak(const String& text, void (*play)(const int16_t* samples, size_t count));

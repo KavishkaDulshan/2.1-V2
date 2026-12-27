@@ -37,6 +37,7 @@ public:
     void setEnergy(float energy) { _energy = energy; } // 0 to 1. Tired eyes look around less often
     void setTilt(float x, float y); // Pixels
     void setPokedEye(int side); // -1 = left, 1 = right, 0 = none
+    void setBrightness(float brightness) { _targetBrightness = brightness; } // 0 to 1
     void update(float seconds); // Since the last call
     FacePose pose() const;
 
@@ -65,6 +66,7 @@ private:
     float _jump = 0, _jumpSpeed = 0;
     float _voice = 0, _targetVoice = 0;
     float _energy = 1;
+    float _brightness = 1, _targetBrightness = 1;
 
     static EyeShape still();
     void step(float dt);

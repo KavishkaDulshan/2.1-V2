@@ -2,6 +2,7 @@
 #define ROBOT_CONTROL_H
 
 #include <Arduino.h>
+#include <time.h>
 #include <vector>
 
 // What the settings pages can ask the robot to do. Implemented in main.cpp.
@@ -21,6 +22,8 @@ void setTheme(Theme theme);
 Theme getTheme();
 void setLiveliness(Liveliness liveliness); // Only the New theme has it
 Liveliness getLiveliness();
+void setQuiet(bool enabled);              // The same. Dark eyes, no voice and no vibration, but the alarm and the timer still ring
+bool isQuiet();                           // False in Classic
 void setClockMode(bool enabled);
 void setClockColor(uint16_t color); // RGB565
 void setStatusBar(bool enabled, bool showWifi, bool showTime);
@@ -29,6 +32,9 @@ void setStatusBar(bool enabled, bool showWifi, bool showTime);
 void startTimer(int minutes);
 void stopTimer();
 int timerMinutesLeft(); // Rounded up, 0 = not running
+int timerSecondsLeft(); // The same
+float timerPartLeft();  // 1 = has just been started
+void extendTimer(int minutes);
 
 // --- Alarm: rings at a time on the clock the robot shows ---
 enum class AlarmRepeat { ONCE, DAILY, WEEKDAYS };
@@ -39,6 +45,7 @@ AlarmRepeat getAlarmRepeat();
 int snoozeMinutesLeft(); // Rounded up, 0 = not snoozing
 void stopSnooze();
 bool isClockSet(); // False until the time has been fetched over Wi-Fi
+bool getClockTime(struct tm* time); // What the clock shows. False = not set yet
 
 // --- Weather city ---
 struct City {
@@ -52,6 +59,18 @@ SearchState citySearchState();
 const std::vector<City>& cityResults();    // Valid while the state is DONE
 void setWeatherCity(const City& city);
 bool hasCity(); // False = nobody has chosen one yet. Reads the flash, like hasApiKey()
+
+struct Weather {
+    bool isKnown = false;
+    int code = 0;            // Of OpenWeather: 2.. storm, 3.. and 5.. rain, 6.. snow, 7.. mist, 800 clear, 80. clouds
+    bool isNight = false;
+    float temperature = 0, feelsLike = 0; // Celsius
+    int humidity = 0;        // Percent
+    float wind = 0;          // km/h
+    String description;
+    String city;
+};
+Weather getWeather();
 
 // --- AI (Groq) key ---
 enum class KeyState { IDLE, BUSY, VALID, REJECTED, UNKNOWN }; // UNKNOWN = Groq gave no clear answer

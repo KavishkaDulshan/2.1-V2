@@ -27,7 +27,7 @@
 #include "MultiNet.h"
 #include "SpeechDetector.h"
 #include "nova/Behaviour.h"
-#include "nova/FaceScreen.h"
+#include "nova/NovaUI.h"
 
 // --- UTILITY CONFIG ---
 const char* ntpServer = "pool.ntp.org";
@@ -94,10 +94,12 @@ Adafruit_MPU6050 mpu;
 RobotEyes eyes;
 ChatUI chatUI;
 ClockUI clockUI;
-FaceScreen faceScreen; // The face of the New theme, and how it reacts
+NovaUI nova;         // The New theme, and how its face reacts
 Behaviour behaviour;
 Theme theme = Theme::CLASSIC;
 Liveliness liveliness = Liveliness::NORMAL;
+bool isQuietChosen = false;
+Weather currentWeather; // Under eyes.mutex. Classic has its own copy in eyes
 SettingsUI settingsUI;
 WifiSetupUI wifiSetupUI;
 SpeechDetector speechDetector;
@@ -260,7 +262,7 @@ bool isVibrationEnabled = true;
 volatile bool isMotorOn = false; // The microphone hears it
 
 static void setMotor(int power) { // 0-255
-    if (!isVibrationEnabled) power = 0;
+    if (!isVibrationEnabled || (isQuiet() && !isRinging)) power = 0;
     isMotorOn = power > 0;
     analogWrite(VIBE_PIN, power);
 }
@@ -275,7 +277,7 @@ static void restoreFace() {
 
 void setVolume(int percent) {
     preferences.putUInt("vol", percent);
-    GroqClient::playTestBeep();
+    if (!isQuiet()) GroqClient::playTestBeep();
 }
 
 int getVolume() {
@@ -326,6 +328,23 @@ int timerMinutesLeft() {
     return (timerDurationMs - elapsed + 59999) / 60000;
 }
 
+int timerSecondsLeft() {
+    unsigned long elapsed = millis() - timerStartMs;
+    if (elapsed >= timerDurationMs) return 0;
+    return (timerDurationMs - elapsed + 999) / 1000;
+}
+
+float timerPartLeft() {
+    unsigned long elapsed = millis() - timerStartMs;
+    if (elapsed >= timerDurationMs) return 0;
+    return 1 - (float)elapsed / timerDurationMs;
+}
+
+void extendTimer(int minutes) {
+    static const unsigned long LONGEST_MS = 180 * 60000UL;
+    if (timerDurationMs != 0) timerDurationMs = min(timerDurationMs + minutes * 60000UL, LONGEST_MS);
+}
+
 void setAlarm(int minuteOfDay, AlarmRepeat repeat) {
     alarmMinute = minuteOfDay;
     alarmRepeat = repeat;
@@ -353,6 +372,14 @@ void stopSnooze() {
 
 bool isClockSet() {
     return time(nullptr) > 1600000000; // The clock starts in 1970 until the first NTP sync
+}
+
+bool getClockTime(struct tm* time) {
+    if (!timeConfigured || !isClockSet()) return false;
+    if (!weatherTimezoneReady) return getLocalTime(time, 10); // No city yet
+    time_t cityTime = ::time(nullptr) + weatherTimezoneOffset;
+    gmtime_r(&cityTime, time);
+    return true;
 }
 
 // text: what is ringing, nullptr = the alarm, which shows the time
@@ -406,12 +433,20 @@ void setWeatherCity(const City& city) {
     Serial.println("Weather city updated to: " + weatherCity);
 
     eyes.weatherIcon = "loading";
+    currentWeather.isKnown = false;
     weatherCityChanged = true;
     xTaskNotifyGive(weatherTaskHandle);
 }
 
 bool hasCity() {
     return preferences.isKey("city");
+}
+
+Weather getWeather() {
+    std::lock_guard<std::recursive_mutex> lock(eyes.mutex);
+    Weather weather = currentWeather;
+    weather.city = weatherCity;
+    return weather;
 }
 
 bool startApiKeyCheck(const String& key) {
@@ -475,21 +510,42 @@ Liveliness getLiveliness() {
     return liveliness;
 }
 
+void setQuiet(bool enabled) {
+    isQuietChosen = enabled;
+    preferences.putBool("quiet", enabled);
+}
+
+bool isQuiet() {
+    return isQuietChosen && theme == Theme::NEW;
+}
+
 // After a page or the clock. The New theme fills the display itself
 static void clearDisplay() {
     if (theme == Theme::CLASSIC) display.fillScreen(TFT_BLACK);
     chatUI.forceRedraw();
 }
 
-// The main view of the New theme: the eyes, and below them the chat while it is used
-static void drawNewFace(bool isTouched, bool isPress, int16_t x, int16_t y) {
-    static const unsigned long CHAT_OPEN_MS = 10000;
-    static const int STROKE_LENGTH = 90, EDGE = 30;
-    static unsigned long lastChatMs = 0; // So the chat is also open for a moment after the start, for its first messages
-    // By where the touch began, so a swipe across the eyes is no poke, and one from the edge opens the menu
-    static bool isChatTouched = false, isEyeTouched = false, isStroke = false;
-    static int lastX = 0, lastY = 0, strokeLength = 0;
+static void openPage(TouchPage* page, bool isTouched) {
+    activePage = page;
+    page->open(isTouched);
+}
 
+// How much of the answer has been spoken, 0 to 1
+static float spokenPart() {
+    static bool hasSpoken = false;
+    if (!chatActive || !llm_busy || isQuiet()) {
+        hasSpoken = false;
+        return 1;
+    }
+    if (GroqClient::is_tts_playing) {
+        hasSpoken = true;
+        return GroqClient::tts_progress;
+    }
+    return hasSpoken ? 1 : 0; // Before that, the text is still arriving
+}
+
+// Everything on the display in the New theme, except for the settings pages
+static void updateNova(bool isTouched, int16_t x, int16_t y) {
     if (isTouched) {
         lastInteractionTime = millis();
         behaviour.feelContact();
@@ -499,46 +555,28 @@ static void drawNewFace(bool isTouched, bool isPress, int16_t x, int16_t y) {
             hasEmotionOverride = true;
         }
     }
-    if (isPress) {
-        isChatTouched = faceScreen.isChatOpen() && y >= FaceScreen::CHAT_Y;
-        isEyeTouched = !isChatTouched && faceScreen.eyeAt(x, y) != 0;
-        isStroke = !isChatTouched && y < FaceScreen::BAR_TOUCH_Y && x >= EDGE && x <= 240 - EDGE;
-        strokeLength = 0;
-    } else if (!isTouched) {
-        isChatTouched = isEyeTouched = isStroke = false;
-    } else if (isStroke) {
-        strokeLength += abs(x - lastX) + abs(y - lastY);
-        if (strokeLength > STROKE_LENGTH / 3) isEyeTouched = false;
-        if (strokeLength > STROKE_LENGTH) {
-            isStroke = false;
-            behaviour.feelStroke();
-        }
+
+    NovaState state;
+    state.isTouched = isTouched;
+    state.x = x;
+    state.y = y;
+    state.isChatting = chatActive;
+    state.isListening = eyes.isListening;
+    state.voiceLevel = eyes.isListening ? speechDetector.voiceLevel() : 0;
+    state.spokenPart = spokenPart();
+    state.isRinging = isRinging;
+    state.ringText = eyes.ringText;
+    state.isClockHome = eyes.baseEmotion == CLOCK_MODE;
+    state.needsWifi = savedSsid == "";
+    nova.stage.face.setBrightness(isQuiet() && !isRinging ? 0.4f : 1);
+    nova.update(state);
+
+    eyes.setPokedEye(guardMode ? nova.pokedEye() : 0); // Counts them, too many make a guarding robot angry
+    switch (nova.takeRequest()) {
+        case PageRequest::SETTINGS: openPage(&settingsUI, isTouched); break;
+        case PageRequest::WIFI:     openPage(&wifiSetupUI, isTouched); break;
+        case PageRequest::NONE:     break;
     }
-    lastX = x;
-    lastY = y;
-
-    if (chatActive || isChatTouched) lastChatMs = millis();
-    bool isChatOpen = chatActive || isRinging || savedSsid == "" || millis() - lastChatMs < CHAT_OPEN_MS;
-    if (isChatOpen && !faceScreen.isChatOpen()) chatUI.forceRedraw();
-    faceScreen.setChatOpen(isChatOpen);
-
-    static int lastPokedEye = 0;
-    int pokedEye = isEyeTouched && !chatActive && !isRinging ? faceScreen.eyeAt(x, y) : 0;
-    if (pokedEye != 0 && pokedEye != lastPokedEye) behaviour.feelPoke(pokedEye);
-    lastPokedEye = pokedEye;
-    eyes.setPokedEye(guardMode ? pokedEye : 0); // Counts them, too many make a guarding robot angry
-    faceScreen.face.setPokedEye(pokedEye);
-
-    faceScreen.draw();
-    if (isChatOpen) {
-        chatUI.update(isChatTouched, y);
-        chatUI.draw();
-    }
-}
-
-static void openPage(TouchPage* page, bool isTouched) {
-    activePage = page;
-    page->open(isTouched);
 }
 
 void i2sReadTask(void *pvParameters) {
@@ -599,10 +637,14 @@ static bool hasWords(const String& text) {
     return false;
 }
 
+static void say(const String& text) {
+    if (!isQuiet()) GroqClient::playTTS(text);
+}
+
 // Only the robot's own voice can speak without Wi-Fi and an AI key
 static void sayWithoutInternet(const String& text) {
     chatUI.addMessage(text, false);
-    if (isRobotVoiceReady()) GroqClient::playTTS(text);
+    if (isRobotVoiceReady()) say(text);
 }
 
 // Sends the question while it is still being spoken, and returns the text once the recording has ended.
@@ -703,18 +745,18 @@ void llmTask(void *pvParameters) {
                         String errMsg = "Something went wrong on my end. Sorry!";
                         eyes.setEmotion(SAD);
                         chatUI.addMessage(errMsg, false);
-                        GroqClient::playTTS(errMsg);
+                        say(errMsg);
                     } else if (transcribedText == "[RATE_LIMITED]") {
                         String errMsg = "Oops! I am a bit too popular right now. Give me a moment!";
                         Serial.println("[llmTask] STT rate limited.");
                         eyes.setEmotion(SAD);
                         chatUI.addMessage(errMsg, false);
-                        GroqClient::playTTS(errMsg);
+                        say(errMsg);
                     } else if (transcribedText == "[NON_ENGLISH]") {
                         String errMsg = "I'm sorry, but I can only understand English for now.";
                         Serial.println("Robot answers: " + errMsg);
                         chatUI.addMessage(errMsg, false);
-                        GroqClient::playTTS(errMsg);
+                        say(errMsg);
                     } else if ((command = findSpokenCommand(transcribedText)) != nullptr) {
                         chatUI.addMessage(transcribedText, true);
                     } else {
@@ -763,16 +805,16 @@ void llmTask(void *pvParameters) {
                             String errMsg = "My brain is overloaded right now, please try again in a moment!";
                             eyes.setEmotion(SAD);
                             chatUI.updateLastMessage(errMsg); // Replace the empty placeholder
-                            GroqClient::playTTS(errMsg);
+                            say(errMsg);
                         } else if (answer == "[API_ERROR]" || answer.length() == 0) {
                             String errMsg = "Something went wrong on my end. Sorry!";
                             eyes.setEmotion(SAD);
                             chatUI.updateLastMessage(errMsg);
-                            GroqClient::playTTS(errMsg);
+                            say(errMsg);
                         } else {
                             // The text was already streamed to chatUI inside chatCompletion.
                             // Do not call addMessage again here.
-                            GroqClient::playTTS(answer);
+                            say(answer);
                         }
                     }
                 } else {
@@ -893,6 +935,16 @@ void fetchWeather() {
     else if (mainWeather == "Rain" || mainWeather == "Drizzle" || mainWeather == "Thunderstorm") eyes.weatherIcon = "rain";
     else eyes.weatherIcon = "cloud";
     eyes.weatherCondition = mainWeather;
+
+    currentWeather.isKnown = true;
+    currentWeather.code = doc["weather"][0]["id"].as<int>();
+    currentWeather.isNight = doc["weather"][0]["icon"].as<String>().endsWith("n");
+    currentWeather.temperature = eyes.weatherTemp;
+    currentWeather.feelsLike = doc["main"]["feels_like"].as<float>();
+    currentWeather.humidity = doc["main"]["humidity"].as<int>();
+    currentWeather.wind = doc["wind"]["speed"].as<float>() * 3.6f; // m/s
+    currentWeather.description = doc["weather"][0]["description"].as<String>();
+    if (currentWeather.description.length() > 0) currentWeather.description[0] = toupper(currentWeather.description[0]);
 
     // UTC offset of the city in seconds, used for the clock
     if (doc.containsKey("timezone")) {
@@ -1024,15 +1076,16 @@ void setup() {
   clockUI.init(&display);
   pageSprite.setPsram(true);
   pageSprite.createSprite(240, 320);
-  faceScreen.init(&display);
+  nova.init(&display, &behaviour);
   theme = preferences.getUChar("theme", 0) == (uint8_t)Theme::NEW ? Theme::NEW : Theme::CLASSIC;
   liveliness = (Liveliness)min((int)preferences.getUChar("lively", (uint8_t)Liveliness::NORMAL), 2);
+  isQuietChosen = preferences.getBool("quiet", false);
   settingsUI.init(&pageSprite);
   wifiSetupUI.init(&pageSprite);
   citySetupUI.init(&pageSprite);
   apiKeyUI.init(&pageSprite);
   welcomeUI.init(&pageSprite);
-  if (savedSsid == "") {
+  if (savedSsid == "" && theme == Theme::CLASSIC) { // The New theme says it on the face
       chatUI.addMessage("No Wi-Fi yet. Tap the menu button next to my eyes, then Wi-Fi.", false);
   }
   eyes.enableStatusBar = preferences.getBool("sb_en", false);
@@ -1135,22 +1188,8 @@ void loop() {
   }
   
   // --- TIME & UTILITY LOGIC ---
-  if (timeConfigured && isClockSet()) {
-      // Get UTC time from NTP
-      time_t utcNow;
-      time(&utcNow);
-
-      // If a city timezone offset has been set, show time for that city.
-      // Otherwise fall back to the device's NTP local time.
-      struct tm displayTime = {};
-      if (weatherTimezoneReady) {
-          // Manually apply the city's UTC offset to raw UTC epoch
-          time_t cityTime = utcNow + weatherTimezoneOffset;
-          gmtime_r(&cityTime, &displayTime);
-      } else {
-          getLocalTime(&displayTime, 10);
-      }
-
+  struct tm displayTime = {}; // Of the weather city, or of the robot itself if there is none
+  if (getClockTime(&displayTime)) {
       char timeStringBuff[10];
       strftime(timeStringBuff, sizeof(timeStringBuff), "%H:%M", &displayTime);
       if (eyes.timeString != timeStringBuff) { // Only loop() changes it, so reading needs no lock here
@@ -1215,7 +1254,7 @@ void loop() {
   float totalAccel = sqrt(pow(a.acceleration.x,2) + pow(a.acceleration.y,2) + pow(a.acceleration.z,2));
   float totalGyro  = sqrt(pow(g.gyro.x,2)  + pow(g.gyro.y,2)  + pow(g.gyro.z,2));
   eyes.setEyeOffset(-a.acceleration.x * 1.5, a.acceleration.y * 1.5);
-  faceScreen.face.setTilt(-a.acceleration.x * 1.5, a.acceleration.y * 1.5);
+  nova.stage.face.setTilt(-a.acceleration.x * 1.5, a.acceleration.y * 1.5);
 
   // Tell the eye system whether the MPU is actively providing tilt data
   // so idle gaze drift doesn't fight with real physical motion
@@ -1532,7 +1571,8 @@ void loop() {
       senses.voiceLevel = eyes.isListening ? speechDetector.voiceLevel() : GroqClient::tts_level;
       if (isClockSet()) senses.hour = eyes.clockHour;
       senses.liveliness = liveliness;
-      behaviour.update(senses, faceScreen.face);
+      senses.calmLook = nova.calmLook();
+      behaviour.update(senses, nova.stage.face);
   }
 
   // The motor would drown out the voice while the robot listens, and distract while it thinks.
@@ -1597,7 +1637,7 @@ void loop() {
   static bool isDismissingRing = false;
   static unsigned long dismissTouchMs = 0;
   if (isRinging && isScreenTouched && !wasScreenTouched) {
-      if (chatUI.isSnoozeButton(ty)) snoozeAlarm();
+      if (theme == Theme::NEW ? nova.isSnoozeButton(ty) : chatUI.isSnoozeButton(ty)) snoozeAlarm();
       else stopRinging();
       isDismissingRing = true;
   }
@@ -1610,24 +1650,18 @@ void loop() {
       }
   }
 
-  // The menu opens with its button, or with a swipe from the left or right edge.
-  // In the New theme the whole lower end of the screen is the button, and a swipe up from there works too
-  bool hasMenuBar = theme == Theme::NEW && !faceScreen.isChatOpen() && eyes.getEmotion() != CLOCK_MODE;
+  // The menu opens with its button, or with a swipe from the left or right edge. NovaUI has its own touch handling
   static bool isMenuPressed = false;
   static int16_t menuPressX = 0, menuPressY = 0;
   static unsigned long menuTouchMs = 0;
-  if (activePage != nullptr || isRinging) {
+  if (activePage != nullptr || isRinging || theme == Theme::NEW) {
       isMenuPressed = false;
   } else if (isScreenTouched) {
       if (!wasScreenTouched && millis() - menuTouchMs > 40) { // The panel drops out briefly mid-press
-          isMenuPressed = hasMenuBar ? ty >= FaceScreen::BAR_TOUCH_Y
-                                     : (tx >= 192 && ty >= 84 && ty < 146); // Larger than the button, to make it easy to hit
+          isMenuPressed = (tx >= 192 && ty >= 84 && ty < 146); // Larger than the button, to make it easy to hit
           menuPressX = tx;
           menuPressY = ty;
-      } else if (isMenuPressed && hasMenuBar && menuPressY - ty > 40) {
-          isMenuPressed = false;
-          openPage(&settingsUI, true);
-      } else if (abs(tx - menuPressX) > 15 || (!hasMenuBar && abs(ty - menuPressY) > 15)) {
+      } else if (abs(tx - menuPressX) > 15 || abs(ty - menuPressY) > 15) {
           isMenuPressed = false;
       }
       menuTouchMs = millis();
@@ -1637,7 +1671,7 @@ void loop() {
   }
 
   static int16_t swipeStartX = -1;
-  if (activePage != nullptr) {
+  if (activePage != nullptr || theme == Theme::NEW) {
       swipeStartX = -1; // The pages have their own swipes, and the keyboard reaches both edges
   } else if (isScreenTouched && !wasScreenTouched) {
       if (tx < 30 || tx > 210) {
@@ -1667,8 +1701,8 @@ void loop() {
   if (isRinging && activePage != nullptr) activePage->update(false, 0, 0); // Keeps a Wi-Fi join or search going
 
   // ================= UI ROUTING =================
-  static bool wasNewFaceShown = false;
-  bool isNewFaceShown = false;
+  static bool wasNovaShown = false;
+  bool isNovaShown = false;
   if (activePage != nullptr && !isRinging) {
       if (isScreenTouched) lastInteractionTime = millis(); // Don't fall asleep while someone is typing
 
@@ -1709,7 +1743,7 @@ void loop() {
       eyes.update();
 
       static bool wasClockMode = false;
-      bool isClockMode = (eyes.getEmotion() == CLOCK_MODE);
+      bool isClockMode = (eyes.getEmotion() == CLOCK_MODE && theme == Theme::CLASSIC);
       
       if (wasClockMode && !isClockMode) {
           clearDisplay();
@@ -1738,9 +1772,9 @@ void loop() {
           
           clockUI.draw(eyes, weatherCity);
       } else if (theme == Theme::NEW) {
-          isNewFaceShown = true;
-          if (!wasNewFaceShown) faceScreen.show(); // A page or the clock was here
-          drawNewFace(isScreenTouched, isScreenTouched && !wasScreenTouched, tx, ty);
+          isNovaShown = true;
+          if (!wasNovaShown) nova.show(isScreenTouched); // A page or Classic was here
+          updateNova(isScreenTouched, tx, ty);
       } else {
           eyes.draw(&sprite);
 
@@ -1786,7 +1820,7 @@ void loop() {
       }
   }
 
-  wasNewFaceShown = isNewFaceShown;
+  wasNovaShown = isNovaShown;
 
   // Final State Propagation for next loop iteration
   wasScreenTouched = isScreenTouched;
@@ -1810,7 +1844,7 @@ bool processCameraData() {
           float x = xStr.toInt() / 100.0; 
           float y = yStr.toInt() / 100.0;
           eyes.lookAt(x, y);
-          faceScreen.face.lookAt(x, y);
+          nova.stage.face.lookAt(x, y);
           detected = true;
         }
       }

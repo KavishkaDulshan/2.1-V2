@@ -15,6 +15,7 @@ extern RobotEyes eyes;
 
 volatile bool GroqClient::is_tts_playing = false;
 volatile float GroqClient::tts_level = 0;
+volatile float GroqClient::tts_progress = 0;
 
 enum ApiPhase {
     PHASE_NONE,
@@ -587,6 +588,8 @@ void GroqClient::playTestBeep() {
     is_tts_playing = false;
 }
 
+static uint32_t tts_samples = 0; // Expected for the whole text if Groq speaks, 0 = the robot's own voice, which knows better
+
 void ttsPlaybackTask(void *pvParameters) {
     uint8_t volPercent = preferences.getUInt("vol", 100);
     float volScalar = (volPercent / 100.0f) * 4.0f;
@@ -595,6 +598,7 @@ void ttsPlaybackTask(void *pvParameters) {
     size_t chunk_size_bytes = 2048;
     static const float LOUD_VOICE = 3000; // Average amplitude
     float last_level = 0;
+    uint32_t heard = 0; // Samples
 
     while (tts_is_downloading || tts_stream_count > 0) {
         bool has_data = false;
@@ -634,6 +638,9 @@ void ttsPlaybackTask(void *pvParameters) {
             i2s_write(I2S_NUM_1, (uint8_t*)local_pcm, bytes_to_read, &bytes_written, portMAX_DELAY);
             GroqClient::tts_level = last_level; // The DMA buffers hold two chunks, so the one before this is heard now
             last_level = min(1.0f, loudness / (float)num_samples / LOUD_VOICE);
+            uint32_t expected = tts_samples > 0 ? tts_samples : robotVoiceLength();
+            if (expected > 0) GroqClient::tts_progress = min(1.0f, heard / (float)expected);
+            heard += num_samples; // The same: these are heard later
         } else {
             vTaskDelay(pdMS_TO_TICKS(10));
         }
@@ -790,6 +797,8 @@ void GroqClient::playTTS(const String& text) {
     tts_stream_read_ptr = 0;
     tts_stream_count = 0;
     tts_is_downloading = true;
+    tts_progress = 0;
+    tts_samples = isRobotVoiceReady() ? 0 : text.length() * 1600;
     is_tts_playing = true;
 
     // Start background playback task!

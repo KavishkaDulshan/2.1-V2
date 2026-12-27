@@ -1,6 +1,6 @@
 # Plan: a new look for the robot
 
-27 December 2026. Stage 1 is finished and stage 2 is ready to try, see section 9.
+27 December 2026. Stages 1 and 2 are finished and stage 3 is ready to try, see section 9.
 
 **Try it first:** open [ui_preview/index.html](ui_preview/index.html) in a browser. It shows the new eyes, reactions and screens, with as many dots as the robot's real screen.
 
@@ -157,7 +157,11 @@ Quiet mode means dark eyes, no vibration and no sound except the alarm.
 | `nova/Expressions.h` | The table of expressions |
 | `nova/Behaviour.cpp` | Watches the robot, and decides expression, scene, gaze and vibration. Also mood and priorities |
 | `nova/Scenes.h` | The table of scenes, two or more for each event |
-| `nova/Screens*.cpp` | Face, chat, panel, clock, weather, timer, ringing, settings |
+| `nova/Views.cpp` | The screens: face, chat, panel, clock, weather, timer, alarm, ringing |
+| `nova/NovaUI.cpp` | Which screen is shown, and what a touch means |
+| `nova/Stage.cpp` | Puts screen and eyes together and sends only what changed. Moves the eyes and slides the screens |
+| `nova/Painter.cpp`, `Controls.cpp` | Cards, texts, icons, the timer ring, the wheels |
+| `scripts/make_fonts.py` | Makes `nova/FontData.cpp` from the font and draws the icons |
 
 - `eyes` stays the shared state for emotion, time and weather, because `llmTask`, `weatherTask` and `GroqClient` write to it. The new theme only reads it, under `eyes.mutex`. The 11 emotion tags in the prompt stay the same.
 - `loop()` gives `Behaviour` what the robot senses (`Senses`), and `Behaviour` finds the events in it: taps, petting, being picked up or shaken. `loop()` reports noise, the robot's name, touches of the screen and a lost Wi-Fi directly.
@@ -184,17 +188,19 @@ Goal: 50 pictures a second for the eyes (Classic about 43), 25 or more while a p
 - One small buffer is sent while the next rows are being calculated, so sending costs almost no time. Later screens should do the same.
 - Divisions, `sqrtf()` and everything with `double` (also Arduino's `PI`) run in software on this chip. They must stay out of the loops.
 
+**Measured in stage 3:** 53 to 62 pictures a second on every screen, and 26 to 41 while a screen slides in, the slowest during a chat. Afterwards the display was read back: on every screen it showed exactly the intended picture.
+
 **Memory**
 
 | | Free now | New theme needs |
 | :--- | ---: | :--- |
-| Program storage | 880 KB | 100 to 200 KB with fonts (estimate) |
-| Slow memory (PSRAM) | several MB | about 300 KB (estimate) |
+| Program storage | 880 KB | 146 KB for the screens and fonts of stage 3. 709 KB are left |
+| Slow memory (PSRAM) | several MB | about 300 KB for the two layers. 3.3 MB are left |
 | Fast memory | 36 KB at the lowest point | 4 KB for two line buffers (built in stage 1) |
 
-Fast memory is the tight one. In stage 1 it never fell below 45 KB, also during a spoken chat.
+Fast memory is the tight one. In stage 1 it never fell below 45 KB, also during a spoken chat, and in stage 3 not below 38 KB.
 
-**Fonts:** a rounded open font (OFL licence) as smooth VLW fonts in 16, 18, 24 and 50 px, and digits only in 76 px.
+**Fonts:** Nunito (OFL licence) as smooth VLW fonts in 17, 19 and 22 px, and digits only in 40, 54 and 78 px.
 
 ## 9. The stages
 
@@ -203,8 +209,8 @@ Each stage is built on its own git branch, tested on the robot by me, and then t
 | Stage | What you get | How it is checked |
 | :--- | :--- | :--- |
 | **1. Eyes** (finished) | Theme switch, the new eyes with all expressions, blinks and gaze. Chat and menus still look like Classic | Pictures a second, memory, 60 Classic screens identical |
-| **2. Reactions** (ready to try) | All reactions, mood, liveliness, listening, thinking and speaking eyes | Each event triggered by software, then by hand. No petting that turns into a chat |
-| **3. Daily screens** | Quick panel, chat, clock, weather, timer, ringing, quiet mode | Simulated touches on every button, alarm and timer over an open screen |
+| **2. Reactions** (finished) | All reactions, mood, liveliness, listening, thinking and speaking eyes | Each event triggered by software, then by hand. No petting that turns into a chat |
+| **3. Daily screens** (ready to try) | Quick panel, chat, clock, weather, timer, ringing, quiet mode | Simulated touches on every button, alarm and timer over an open screen |
 | **4. Settings** | New settings and new colours for Wi-Fi, city, AI key, keyboard and welcome guide | The same tests as when those pages were built |
 | **5. Finish** | Fine-tuning, long test, updated guides, New becomes the normal theme | Several hours without a restart or lost memory |
 

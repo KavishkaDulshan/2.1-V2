@@ -240,7 +240,7 @@ ExpressionId Behaviour::stateExpression() const {
     }
     if (_senses.emotion == SLEEPY) return ExpressionId::SLEEPY;
     if (_senses.emotion == ASLEEP) return ExpressionId::ASLEEP;
-    return ExpressionId::CALM;
+    return _senses.calmLook;
 }
 
 // ================= SCENES =================

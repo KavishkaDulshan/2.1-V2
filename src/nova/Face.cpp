@@ -118,6 +118,7 @@ void Face::step(float dt) {
         _color[k] = approach(_color[k], blend(_fromColor[k], goal, part), 10, dt);
     }
     _angle = approach(_angle, _goal.angle * DEG_TO_RAD, isSlow ? 2 : 12, dt);
+    _brightness = approach(_brightness, _targetBrightness, 4, dt);
     _tiltX = approach(_tiltX, _targetTiltX, 7, dt);
     _tiltY = approach(_tiltY, _targetTiltY, 7, dt);
     moveGaze(dt);
@@ -214,8 +215,8 @@ FacePose Face::pose() const {
     pose.x = m.x + _tiltX;
     pose.y = m.y + _tiltY + _jump - 4 * _voice;
     for (int k = 0; k < 3; k++) {
-        pose.color.outer[k] = (uint8_t)constrain(_color[k], 0.0f, 255.0f);
-        pose.color.core[k] = (uint8_t)constrain(_color[k + 3], 0.0f, 255.0f);
+        pose.color.outer[k] = (uint8_t)constrain(_color[k] * _brightness, 0.0f, 255.0f);
+        pose.color.core[k] = (uint8_t)constrain(_color[k + 3] * _brightness, 0.0f, 255.0f);
     }
 
     float lids = 1 - lidClosed();

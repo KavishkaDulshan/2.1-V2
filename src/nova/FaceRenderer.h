@@ -2,33 +2,25 @@
 #define NOVA_FACE_RENDERER_H
 
 #include <LovyanGFX.hpp>
+#include "Box.h"
 #include "Face.h"
 
-struct Box {
-    int x0, y0, x1, y1; // x1 and y1 are the first ones outside
-
-    Box() : x0(0), y0(0), x1(0), y1(0) {}
-    Box(int left, int top, int right, int bottom) : x0(left), y0(top), x1(right), y1(bottom) {}
-
-    bool isEmpty() const { return x0 >= x1 || y0 >= y1; }
-    bool touches(const Box& other) const;
-    void add(const Box& other);
-    void clip(const Box& limits);
-};
-
-// Draws the eyes with smooth edges into a 16-bit sprite, and sends the rows that have changed to the display.
+// Puts the eyes, with smooth edges, on top of what the screen shows, and sends the rows that have changed to the display.
 // LovyanGFX cannot cut a shape with a sloped or bent edge smoothly, so the edges are calculated here
 class FaceRenderer {
 public:
-    void init(lgfx::LGFX_Device* display, LGFX_Sprite* canvas, uint32_t background); // Background: RGB888
+    // Two 16-bit sprites as large as the display. content: everything except the eyes. shown: what the display shows.
+    // Where there is no content yet, the display gets the background colour (RGB888)
+    void init(lgfx::LGFX_Device* display, LGFX_Sprite* content, LGFX_Sprite* shown, uint32_t background);
 
-    // Replaces the eyes of the last call. send: also sends what has changed to the display, at the same place.
-    // Returns the part that has changed
-    Box draw(const FacePose& pose, float centerX, float centerY, float scale, const Box& limits, bool send);
-    void forget() { _last[0] = _last[1] = Box(); } // The sprite has been cleared, so there are no old eyes in it
+    // Moves the eyes. The boxes tell where render() is needed because of that, and can be empty
+    void setEyes(const FacePose& pose, float centerX, float centerY, float scale, Box boxes[2]);
+
+    // Draws a part of the display. slide: the content is this many pixels further down.
+    // sendAll: something else was on the display, so also send what seems to be there already
+    void render(const Box& box, int slide, bool sendAll);
 
     Box eyeBox(int index) const { return _last[index]; }
-
 private:
     // An eye in screen pixels, prepared for the loop over its pixels
     struct Eye {
@@ -43,7 +35,8 @@ private:
     };
 
     lgfx::LGFX_Device* _display = nullptr;
-    LGFX_Sprite* _canvas = nullptr;
+    LGFX_Sprite* _content = nullptr;
+    LGFX_Sprite* _shown = nullptr;
     int _buffer = 0; // The one that is free
     uint32_t _background = 0;
     Box _last[2];
@@ -58,7 +51,6 @@ private:
     uint16_t _plain[3];    // The same, as the display wants them
 
     void prepare(const FacePose& pose, float centerX, float centerY, float scale);
-    Box render(const Box& box, bool send);
     void sendRows(const Box& box, int firstRow, int rows);
     void renderEyeRow(const Eye& eye, int y, int x0, int x1, uint16_t* row) const;
     float eyeDistance(const Eye& eye, float x, float y) const;

@@ -60,13 +60,18 @@ There are no tests: `test/` holds only the PlatformIO README. Changes are verifi
 
 **Screen (240x320).** The normal view is split: `RobotEyes` draws a 240x128 sprite at the top and `ChatUI` a 240x192 sprite below it. While the robot rings, `ChatUI` shows the Snooze and Stop buttons instead of the messages. `ClockUI` and the settings pages are full-screen and replace both. Routing is at the end of `loop()`. Allocate sprites in PSRAM with `setPsram(true)`: using internal RAM previously made `llmTask` creation fail silently.
 
-**Two themes.** `theme` in `main.cpp` chooses the main view: Classic (`RobotEyes`, described above) or New (`src/nova/`). `UI_REVAMP_PLAN.md` is the plan for New, which is built in stages; what it does not have yet (chat, clock, settings pages) is still shared with Classic. Classic must keep looking and behaving as it does, so do not change its files for the New theme.
+**Two themes.** `theme` in `main.cpp` chooses the main view: Classic (`RobotEyes`, described above) or New (`src/nova/`). `UI_REVAMP_PLAN.md` is the plan for New, which is built in stages; the settings pages are still shared with Classic. Classic must keep looking and behaving as it does, so do not change its files for the New theme.
 - `RobotEyes` stays the robot's state (emotion, time, `isListening`, ...) in both themes, and the emotion logic in `loop()` runs in both. `Behaviour` only watches that state (`Senses`) and decides what the New face shows and what the motor does. It never changes the state, so a change for New cannot break Classic.
 - In `Behaviour` a state has an expression (`stateExpression()`), and an event (`Reaction`) plays a scene from `Scenes.h` on top of it. To add a reaction, add it to `Reaction` and, in the same order, to `REACTIONS`, with two or more scenes. `Priority` says which scene may interrupt which. No scene plays while the robot rings or chats. Movement and noise are ignored shortly after a touch or the motor, because the hand and the motor cause them.
-- `Expressions.h` holds each expression as a set of numbers, `Face` moves the eyes towards them with springs, `FaceRenderer` calculates their pixels, and `FaceScreen` puts face, text and icons on the display. Only `loop()` may use them.
+- `Expressions.h` holds each expression as a set of numbers, `Face` moves the eyes towards them with springs, and `FaceRenderer` calculates their pixels. Only `loop()` may use anything in `src/nova/`.
+- `NovaUI` decides which screen is shown (`Page`, or the chat or the ringing on top of it) and turns touches into taps, drags and swipes. The screens are the classes in `Views.h`. `updateNova()` in `main.cpp` gives it the robot's state (`NovaState`); a screen changes the robot only through `RobotControl.h`.
+- A screen draws all of itself in `draw(Painter&)`, never the eyes, and says where they belong with `eyePlace()`. When something changes it calls `redraw(box)`: `Stage` then runs `draw()` again with everything outside of the box cut off. So `draw()` must depend only on the members of the screen, and `onUpdate()` compares them with the robot and calls `redraw()`.
+- `Stage` keeps two PSRAM layers: the content without the eyes, and what is on the display. The renderer puts the eyes over the content and sends only rows that differ. Moving and sliding is done there, screens do not need to care.
+- To add a screen: a class in `Views.h`, a member and a `Page` in `NovaUI`, and a case in `currentView()`.
+- Texts and icons come from `FontData.cpp`, which `scripts/make_fonts.py` makes from `fonts/Nunito.ttf`. The icons are drawn in that script. The large digits have only the characters listed there.
+- Quiet mode (NVS `quiet`) exists only in New: `isQuiet()` is always false in Classic. `say()` in `main.cpp` is silent then, so use it instead of `GroqClient::playTTS()`.
 - `FaceRenderer` sends rows with DMA while it calculates the next ones. Keep divisions, `sqrtf()` and `double` (Arduino's `PI` is one) out of its loops: they run in software and cost most of the frame rate.
-- `FaceScreen` sends only the parts of its 240x320 PSRAM canvas that changed. After anything else has been on the display, call `show()`.
-- The eyes have the whole screen. While the chat is used (`FaceScreen::setChatOpen`) they move up and `ChatUI` appears below.
+- After anything else has been on the display, call `nova.show()`.
 - `ui_preview/index.html` shows the whole design in a browser, with the same numbers.
 
 **Memory.** Large buffers go in PSRAM and large JSON documents on the heap. Task stacks are tight.
@@ -75,7 +80,7 @@ There are no tests: `test/` holds only the PlatformIO README. Changes are verifi
 
 ### Settings pages
 
-`SettingsUI` is the robot's only menu. It opens with the button drawn by `drawMenuButton()` or a swipe from either edge. It and the pages it links to all derive from `TouchPage`, which turns raw touches into taps and drags and redraws only when `_needsRedraw` is set. `KeyboardPage` adds the on-screen keyboard for `WifiSetupUI`, `CitySetupUI` and `ApiKeyUI`. A page opens another one with `openLink()`; `loop()` does it, and returns to the linking page when a setup page closes. `activePage` in `main.cpp` is the open page, and all of them share `pageSprite`. The fonts and colours of every screen are in `TouchPage.h`.
+`SettingsUI` is the robot's menu. In Classic it opens with the button drawn by `drawMenuButton()` or a swipe from either edge, in New from the quick panel. It and the pages it links to all derive from `TouchPage`, which turns raw touches into taps and drags and redraws only when `_needsRedraw` is set. `KeyboardPage` adds the on-screen keyboard for `WifiSetupUI`, `CitySetupUI` and `ApiKeyUI`. A page opens another one with `openLink()`; `loop()` does it, and returns to the linking page when a setup page closes. `activePage` in `main.cpp` is the open page, and all of them share `pageSprite`. The fonts and colours of Classic and of all these pages are in `TouchPage.h`.
 
 - Pages change the robot through the functions in `RobotControl.h`, implemented in `main.cpp`, which also save to NVS.
 - Network work must not block `loop()`. A page starts a job (`startCitySearch`, `startApiKeyCheck`), a background task runs it, and the page polls its state from `onUpdate()`. While the state is `BUSY` the task owns the job's data.
@@ -83,7 +88,7 @@ There are no tests: `test/` holds only the PlatformIO README. Changes are verifi
 - `WelcomeUI` is the guide for a new robot. It only links to the setup pages. `setup()` opens it while the NVS entry `welcome` is true, or when there is neither that entry nor a saved network.
 - `PhoneKeyServer` (used by `ApiKeyUI`) is an `esp_http_server` page where a phone can paste the AI key. It is plain HTTP, so it must only run while its QR code is on the screen, and its random path must not be logged. Its handlers run in the server's task and may only touch what `_mutex` protects. `CONFIG_HTTPD_MAX_REQ_HDR_LEN` is raised because phone browsers send more than the default 512 bytes of headers.
 
-Settings live in the NVS namespace `robot`: `ssid`, `pass`, `groq_key`, `city`, `city_lat`, `city_lon`, `tz_offset`, `alarm`, `alarm_rep`, `clk_col`, `clk_mode`, `vol`, `vibe`, `sb_en`, `sb_wifi`, `sb_time`, `theme`, `lively`, `welcome`. `factoryReset()` clears it and the Wi-Fi driver's own copy of the network; only the menu's System page calls it.
+Settings live in the NVS namespace `robot`: `ssid`, `pass`, `groq_key`, `city`, `city_lat`, `city_lon`, `tz_offset`, `alarm`, `alarm_rep`, `clk_col`, `clk_mode`, `vol`, `vibe`, `sb_en`, `sb_wifi`, `sb_time`, `theme`, `lively`, `quiet`, `welcome`. `factoryReset()` clears it and the Wi-Fi driver's own copy of the network; only the menu's System page calls it.
 
 The alarm is a minute of the day compared with the *displayed* time, which uses the weather city's UTC offset. A snoozing alarm is only kept in RAM. The alarm and a finished timer both call `startRinging()`. While `isRinging` is set, `loop()` forces `ALARM_RINGING` after all other emotion logic, and shows the face over an open page without closing it.
 

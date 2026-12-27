@@ -30,7 +30,7 @@ This project runs a companion robot control system on an **ESP32-S3-N16R8** deve
 │   ├── main.cpp                 # Main setup, loop, and background tasks
 │   ├── RobotEyes.cpp            # Eye physics, UI overlays, & rendering logic
 │   ├── RobotEyes.h              # Eye structures and declarations
-│   ├── nova/                    # The face and the reactions of the New theme
+│   ├── nova/                    # The New theme: face, reactions and screens
 │   ├── SettingsUI.cpp           # The menu on the touchscreen
 │   ├── WelcomeUI.cpp            # The guide for a new robot
 │   ├── WifiSetupUI.cpp          # Wi-Fi setup (also CitySetupUI, ApiKeyUI)
@@ -40,6 +40,7 @@ This project runs a companion robot control system on an **ESP32-S3-N16R8** deve
 │   ├── RobotVoice.cpp           # The robot's own voice
 │   ├── Pronouncer.cpp           # Turns text into the sounds of the voice
 │   └── GroqClient.cpp           # Speech-to-text and chat
+├── fonts/                       # The font of the New theme
 ├── lib/NanoVoice/               # The engine of the robot's voice
 ├── speech_data/                 # The data of the robot's voice
 ├── lib_fix/                     # Fixes for Espressif's speech library
@@ -85,8 +86,28 @@ Someone else talking close to the robot while you hold the sensor can start a ch
 
 The robot understands you and thinks of answers with Groq, which needs Wi-Fi and an AI key. It makes its voice itself, so speaking has no daily limit. See [The Robot's Voice](#the-robots-voice).
 
-### 3. The Menu
-Tap the button with three lines next to the eyes, or swipe in from the left or right edge. Settings are saved on the robot and survive a restart, except a running timer and a snoozing alarm.
+### 3. The Screens of the New Theme
+Choose the theme in the menu under **Display**. In the New theme the robot's eyes stay on every screen, and three things are enough to use it:
+
+1. **Tap the bar at the bottom**, or swipe up from it, for the quick panel.
+2. **Tap or hold the sensor** to play or talk.
+3. **Tap the arrow**, or swipe to the right, to go one step back.
+
+| Screen | What it does |
+| :--- | :--- |
+| **Quick panel** | Volume, timer, alarm, clock, last chat, quiet mode and settings. Tap above it to close it |
+| **Chat** | Opens by itself when you talk to the robot. The words turn bright as the robot says them. Drag to see older messages, tap to close |
+| **Timer** | Turn the wheel, or tap 1, 5, 10 or 30 minutes. While it runs: **+1 min** and **Stop** |
+| **Alarm** | Two wheels for the time, and **Once**, **Daily** or **Mon-Fri** |
+| **Clock** | Large digits, date and weather. Tap the weather for details, tap anywhere else for the face |
+| **Weather** | Temperature, feels like, humidity and wind |
+
+**Quiet mode** makes the eyes dark and turns off vibration and every sound except the alarm and the timer. Answers are then only shown as text.
+
+The panel closes after 15 seconds without a touch, and the other pages after 30. The clock and a running timer stay.
+
+### 4. The Menu
+In Classic, tap the button with three lines next to the eyes, or swipe in from the left or right edge. In New, open the quick panel and tap **Settings**. Settings are saved on the robot and survive a restart, except a running timer and a snoozing alarm.
 
 | Tile | What it does |
 | :--- | :--- |
@@ -114,17 +135,17 @@ The on-screen keys are small, so a stylus or fingernail works best. A wrong pass
 
 **About the phone page:** the robot makes it itself, so it does not open over mobile data, and some guest networks block it. Its address is new every time and only the QR code shows it. The page closes when the key has been saved, when you leave the screen, or after 5 minutes. It is not encrypted, so the phone may call it "Not secure". Use it at home and not on a public Wi-Fi.
 
-### 4. Weather & Clock Mode
-The robot has an animated full-screen clock with live weather.
+### 5. Weather & Clock Mode
+The Classic theme has an animated full-screen clock with live weather.
 - **Live Weather:** the robot gets the weather from the **OpenWeatherMap API** every 10 minutes.
 - **Time-based Environments:** the background follows the time of day, with stars at night and clouds, sun or rain to match the weather.
 - **Leaving the clock:** hold the middle of the screen for a second, or choose **Eyes** under **Display** in the menu.
 
-### 5. Timer & Alarm
-- **Timer:** a green bar under the eyes fills up as time passes. When it finishes, the robot rings like the alarm.
+### 6. Timer & Alarm
+- **Timer:** in Classic, a green bar under the eyes fills up as time passes. In New, the time left is at the top of the screen. When it finishes, the robot rings like the alarm.
 - **Alarm:** the robot plays a tone, vibrates and shows a ringing bell for up to a minute. Tap **Snooze 10 min** to be reminded again, or **Stop** or the touch sensor to end it. The tone follows the volume, so at 0% it only vibrates. The alarm follows the time shown on the robot's clock, so it needs Wi-Fi after a restart to know the time.
 
-### 6. Factory Reset
+### 7. Factory Reset
 Use **Erase all settings** under **System** in the menu. It asks first, then erases all settings, including Wi-Fi and the AI key. The robot then starts with the welcome guide, like a new one.
 
 ---
@@ -187,6 +208,12 @@ The voice runs on the ESP32-S3 itself. It is **sanoTTS nano**, a neural voice wi
 | :--- | :--- | :--- |
 | Voice and engine (`lib/NanoVoice`) | [sanoTTS](https://github.com/Ampixa/sanoTTS) by Ampixa | MIT |
 | Dictionary (in `speech_data/speech.dat`) | [misaki](https://github.com/hexgrad/misaki) by hexgrad | Apache-2.0 |
+
+---
+
+## The Font of the New Theme
+
+The New theme uses [Nunito](https://github.com/googlefonts/nunito), a font under the [SIL Open Font License](fonts/OFL.txt). `scripts/make_fonts.py` turns it, and the icons drawn in the script, into `src/nova/FontData.cpp`. To add an icon or a size, change the script and run it again. It needs Python with Pillow.
 
 ---
 
