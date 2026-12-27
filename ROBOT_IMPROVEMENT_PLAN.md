@@ -16,7 +16,7 @@ What the tests on the robot showed:
 - **Web server:** ESP-IDF's server keeps its port occupied until a restart if it finds no memory for its task. The robot now checks the memory first.
 - **Welcome guide:** it opened on a robot without Wi-Fi, came back after a restart in the middle, and stayed away once finished.
 
-**The robot's own voice, 26 December 2026.** Groq's free plan allows so little speech a day that the robot fell silent. It now makes its speech itself with sanoTTS nano (branch `feat/robot-voice`), and Groq's voice is only the backup. Measured on the robot with the microphone switched off and the same three questions, spoken by a computer voice:
+**The robot's own voice, 26 December 2026.** Groq's free plan allows so little speech a day that the robot fell silent. It now makes its speech itself with sanoTTS nano, and Groq's voice is only the backup. The owner checked it by hand, and it is merged into `main` (commit `4ffaee1`). Measured on the robot with the microphone switched off and the same three questions, spoken by a computer voice:
 
 | From the end of the question, in seconds | Own voice | Groq's voice |
 | :--- | ---: | ---: |
