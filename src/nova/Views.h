@@ -24,21 +24,48 @@ public:
     virtual void onRelease() {}
     virtual void onTap(int x, int y) {}
     virtual Box buttonAt(int x, int y) const { return Box(); } // Is lit while it is pressed
+    virtual bool hasHeader() const { return false; }           // A tap on its arrow goes back
+    virtual ExpressionId look() const { return ExpressionId::CALM; } // Of a robot that has nothing else to show
 
     void press(int x, int y);
     void release();
 
 protected:
+    enum { CORNER = 14 };
+
     NovaUI& _ui;
     Stage& _stage;
 
     void redraw(const Box& box) { _stage.redraw(box); }
     uint32_t buttonColor(const Box& button, uint32_t color = Color::CARD) const; // Also while it is pressed
     void drawButton(Painter& paint, const Box& button, const String& label, uint32_t textColor, uint32_t color = Color::CARD) const;
-    void drawHeader(Painter& paint, const String& title) const; // With the arrow that goes back
+    void drawHeader(Painter& paint, const String& title, int maxWidth = 170) const;
 
 private:
     Box _pressed;
+};
+
+String clockText(int minuteOfDay, bool hasSuffix = true); // "19:05", or "7:05 PM"
+
+// Two wheels side by side, for a time or for two of them
+class WheelsView : public View {
+public:
+    using View::View;
+    bool hasHeader() const override { return true; }
+    void onOpen() override { _turning = nullptr; }
+    void onUpdate(float seconds) override;
+    bool onPress(int x, int y) override;
+    void onDrag(int x, int y) override;
+    void onRelease() override;
+
+protected:
+    Wheel _left, _right;
+
+    bool tapWheel(int x, int y); // False = the tap was somewhere else
+
+private:
+    Wheel* _turning = nullptr;
+    int _lastY = 0;
 };
 
 class FaceView : public View {
@@ -61,6 +88,7 @@ private:
     int _pokedEye = 0;
     String _shown;
 
+    static String time(); // Empty = not on the face
     String info() const;
 };
 
@@ -122,15 +150,13 @@ public:
 
 private:
     enum { TIMER, ALARM, CLOCK, CHAT, QUIET, SETTINGS, TILES };
-    bool _isSliding = false;
-    int _volume = 0;
+    VolumeBar _volume{Box(6, 130, 234, 178)};
     String _shown[TILES];
 
     static Box tileBox(int tile);
     static int tileAt(int x, int y); // -1 = none
     static String label(int tile);
     bool isActive(int tile) const;
-    void slideTo(int x);
 };
 
 class ClockView : public View {
@@ -160,7 +186,8 @@ public:
     void onOpen() override { _weather = getWeather(); }
     void onUpdate(float seconds) override;
     void draw(Painter& paint) override;
-    ExpressionId look() const; // How the robot likes this weather
+    bool hasHeader() const override { return true; }
+    ExpressionId look() const override; // How the robot likes this weather
 
 private:
     Weather _weather;
@@ -170,6 +197,7 @@ private:
 class TimerView : public View {
 public:
     using View::View;
+    bool hasHeader() const override { return true; }
     EyePlace eyePlace() const override;
     void onOpen() override;
     void onUpdate(float seconds) override;
@@ -192,23 +220,18 @@ private:
     static Box ringEnd(float part);
 };
 
-class AlarmView : public View {
+class AlarmView : public WheelsView { // Hour and minute
 public:
-    using View::View;
+    using WheelsView::WheelsView;
     EyePlace eyePlace() const override { return {200, 27, 0.24f}; }
     void onOpen() override;
     void onUpdate(float seconds) override;
-    bool onPress(int x, int y) override;
-    void onDrag(int x, int y) override;
-    void onRelease() override;
     void onTap(int x, int y) override;
     Box buttonAt(int x, int y) const override;
     void draw(Painter& paint) override;
 
 private:
-    Wheel _hour, _minute;
-    Wheel* _turning = nullptr;
-    int _lastY = 0;
+    bool _isAfternoon = false; // Shown beside the wheels in the 12-hour format
     AlarmRepeat _repeat = AlarmRepeat::ONCE;
     bool _isSnoozing = false;
 

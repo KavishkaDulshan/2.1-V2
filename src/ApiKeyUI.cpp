@@ -177,12 +177,12 @@ void ApiKeyUI::onPageTap(int16_t x, int16_t y) {
 // ================= DRAWING =================
 
 void ApiKeyUI::drawCode() {
-    drawText(_phoneNote.length() > 0 ? _phoneNote : String("Scan me with your phone"), 120, 57, FONT_TEXT,
-             _phoneNote.length() > 0 ? COLOR_WARN : COLOR_TEXT);
+    drawText(_phoneNote.length() > 0 ? _phoneNote : String("Scan me with your phone"), 120, 57, _style->normal,
+             _phoneNote.length() > 0 ? _style->warning : _style->text);
     _sprite->fillRect(CODE_X, CODE_Y, CODE_SIZE + 2 * CODE_MARGIN, CODE_SIZE + 2 * CODE_MARGIN, TFT_WHITE);
     _sprite->qrcode(_server.url(), CODE_X + CODE_MARGIN, CODE_Y + CODE_MARGIN, CODE_SIZE, CODE_VERSION);
-    _sprite->setFont(FONT_TEXT);
-    drawText(fitText("Same Wi-Fi: " + WiFi.SSID(), 232), 120, 305, FONT_TEXT, COLOR_DIM);
+    _sprite->setFont(_style->normal.font);
+    drawText(fitText("Same Wi-Fi: " + WiFi.SSID(), 232), 120, 305, _style->normal, _style->dim);
 }
 
 void ApiKeyUI::onPageDraw() {
@@ -190,29 +190,29 @@ void ApiKeyUI::onPageDraw() {
 
     switch (_state) {
         case State::CHOOSE:
-            drawText(_hasOldKey ? "A key is saved" : "No key yet", 120, 64, FONT_BOLD, _hasOldKey ? COLOR_ON : COLOR_WARN);
-            drawText("You get a key at", 120, 92, FONT_TEXT, COLOR_TEXT);
-            drawText("console.groq.com", 120, 114, FONT_TEXT, COLOR_TEXT);
-            drawButton(6, PHONE_BUTTON_Y, 228, BUTTON_H, "Use my phone", COLOR_ACCENT);
-            drawButton(6, TYPE_BUTTON_Y, 228, BUTTON_H, "Type it here", COLOR_TILE);
+            drawText(_hasOldKey ? "A key is saved" : "No key yet", 120, 64, _style->bold, _hasOldKey ? _style->on : _style->warning);
+            drawText("You get a key at", 120, 92, _style->normal, _style->text);
+            drawText("console.groq.com", 120, 114, _style->normal, _style->text);
+            drawButton(6, PHONE_BUTTON_Y, 228, BUTTON_H, "Use my phone", _style->accent);
+            drawButton(6, TYPE_BUTTON_Y, 228, BUTTON_H, "Type it here", _style->tile);
             break;
         case State::PHONE:
             drawCode();
             break;
         case State::PROBLEM:
-            drawMessage(_problem1, _problem2);
-            drawButton(6, BUTTON_Y, 228, BUTTON_H, "OK", COLOR_ACCENT);
+            drawMessage(_problem1, _problem2, PageMood::BAD);
+            drawButton(6, BUTTON_Y, 228, BUTTON_H, "OK", _style->accent);
             break;
         case State::CHECKING:
             drawMessage("Checking the key...", "");
             break;
         case State::REJECTED:
-            drawMessage("Groq rejected this key", "Look for a typo");
-            drawButton(6, BUTTON_Y, 228, BUTTON_H, "Edit key", COLOR_ACCENT);
+            drawMessage("Groq rejected this key", "Look for a typo", PageMood::BAD);
+            drawButton(6, BUTTON_Y, 228, BUTTON_H, "Edit key", _style->accent);
             break;
         case State::SAVED:
-            drawMessage("Key saved", _verified ? "Ready to talk" : "Could not check it");
-            drawButton(6, BUTTON_Y, 228, BUTTON_H, "Done", COLOR_ACCENT);
+            drawMessage("Key saved", _verified ? "Ready to talk" : "Could not check it", PageMood::GOOD);
+            drawButton(6, BUTTON_Y, 228, BUTTON_H, "Done", _style->accent);
             break;
         default:
             break;

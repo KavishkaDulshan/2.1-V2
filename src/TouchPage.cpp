@@ -1,5 +1,12 @@
 #include "TouchPage.h"
 
+const PageStyle CLASSIC_STYLE = {
+    false,
+    COLOR_BG, COLOR_TILE, COLOR_ACCENT, COLOR_TEXT, COLOR_ACCENT, COLOR_TEXT, COLOR_DIM, COLOR_OFF, COLOR_ON, COLOR_WARN,
+    FONT_TITLE, FONT_BOLD, FONT_TEXT, FONT_TITLE, &fonts::Font2, &fonts::FreeSansBold24pt7b,
+    8, 48, 54, 66, 16, 130
+};
+
 static const int TAP_TOLERANCE = 15;
 static const int SWIPE_DISTANCE = 60;
 static const unsigned long RELEASE_DEBOUNCE_MS = 40; // Resistive panel drops out briefly mid-press
@@ -63,12 +70,25 @@ void TouchPage::update(bool isTouched, int16_t touchX, int16_t touchY) {
 }
 
 void TouchPage::draw() {
-    if (!_needsRedraw) return;
-    _needsRedraw = false;
-
-    _sprite->fillSprite(COLOR_BG);
-    onDraw();
+    if (!takeRedraw()) return;
+    _sprite->fillSprite(_style->background);
+    drawOn(_sprite);
     _sprite->pushSprite(0, 0);
+}
+
+bool TouchPage::takeRedraw() {
+    bool needsRedraw = _needsRedraw;
+    _needsRedraw = false;
+    return needsRedraw;
+}
+
+void TouchPage::drawOn(LGFX_Sprite* target) {
+    LGFX_Sprite* own = _sprite;
+    _sprite = target;
+    _eyeRoom = EyeRoom::HEADER;
+    _mood = PageMood::NONE;
+    onDraw();
+    _sprite = own;
 }
 
 // ================= DRAWING HELPERS =================
@@ -79,14 +99,30 @@ String fitText(LGFX_Sprite* sprite, String text, int maxWidth) {
     return text + "..";
 }
 
-void TouchPage::drawText(const String& text, int x, int y, const lgfx::IFont* font, uint16_t color, textdatum_t datum) {
-    _sprite->setFont(font);
+void TouchPage::drawText(const String& text, int x, int y, const PageFont& font, uint16_t color, textdatum_t datum) {
+    if (font.capital > 0) {
+        y += (font.capital + 1) / 2;
+        datum = datum == middle_left ? baseline_left : datum == middle_right ? baseline_right : baseline_center;
+    }
+    _sprite->setFont(font.font);
     _sprite->setTextDatum(datum);
     _sprite->setTextColor(color);
     _sprite->drawString(text, x, y);
 }
 
+void TouchPage::fillCard(int x, int y, int w, int h, int corner, uint16_t color) {
+    if (_style->isSmooth) _sprite->fillSmoothRoundRect(x, y, w, h, corner, color);
+    else _sprite->fillRoundRect(x, y, w, h, corner, color);
+}
+
+void TouchPage::fillDot(int x, int y, int radius, uint16_t color) {
+    if (_style->isSmooth) _sprite->fillSmoothCircle(x, y, radius, color);
+    else _sprite->fillCircle(x, y, radius, color);
+}
+
 void TouchPage::drawHeader(const String& title) {
+    _title = title;
+    if (_style != &CLASSIC_STYLE) return; // The New theme draws its own
     drawText(title, 130, 22, FONT_TITLE, COLOR_TEXT);
     _sprite->fillRoundRect(6, 3, 46, 38, 8, COLOR_TILE);
     for (int i = 0; i < 3; i++) { // Back arrow
@@ -95,26 +131,32 @@ void TouchPage::drawHeader(const String& title) {
     }
 }
 
-void TouchPage::drawMessage(const String& line1, const String& line2) {
-    drawText(line1, 120, 130, FONT_TEXT, COLOR_DIM);
-    _sprite->setFont(FONT_BOLD);
-    drawText(fitText(line2, 224), 120, 158, FONT_BOLD, COLOR_TEXT);
+void TouchPage::drawMessage(const String& line1, const String& line2, PageMood mood) {
+    _eyeRoom = EyeRoom::MIDDLE;
+    _mood = mood;
+    drawText(line1, 120, _style->messageY, _style->normal, _style->dim);
+    _sprite->setFont(_style->bold.font);
+    drawText(fitText(line2, 224), 120, _style->messageY + 28, _style->bold, _style->text);
 }
 
 void TouchPage::drawButton(int x, int y, int w, int h, const String& label, uint16_t color) {
-    _sprite->fillRoundRect(x, y, w, h, 8, color);
-    drawText(label, x + w / 2, y + h / 2, FONT_BOLD, COLOR_TEXT);
+    fillCard(x, y, w, h, _style->corner, color);
+    _sprite->setFont(_style->bold.font);
+    bool isWide = _style->isSmooth && _sprite->textWidth(label) > w - 8;
+    drawText(label, x + w / 2, y + h / 2, isWide ? _style->normal : _style->bold, textOn(color));
 }
 
 void TouchPage::drawRow(int row, const String& text, int maxWidth, uint16_t color) {
-    int y = ROW_Y + row * ROW_PITCH;
-    _sprite->fillRoundRect(6, y, 228, ROW_H, 8, color);
-    _sprite->setFont(FONT_BOLD);
-    drawText(fitText(text, maxWidth), 18, y + ROW_H / 2, FONT_BOLD, COLOR_TEXT, middle_left);
+    int y = rowTop(row);
+    fillCard(6, y, 228, ROW_H, _style->corner, color);
+    _sprite->setFont(_style->bold.font);
+    const PageFont& font = _style->isSmooth && _sprite->textWidth(text) > maxWidth ? _style->normal : _style->bold;
+    _sprite->setFont(font.font);
+    drawText(fitText(text, maxWidth), 18, y + ROW_H / 2, font, textOn(color), middle_left);
 }
 
-int TouchPage::rowAt(int16_t y) {
-    if (y < ROW_Y) return -1;
-    int row = (y - ROW_Y) / ROW_PITCH;
+int TouchPage::rowAt(int16_t y) const {
+    if (y < _style->rowY) return -1;
+    int row = (y - _style->rowY) / ROW_PITCH;
     return row < ROWS_PER_PAGE ? row : -1;
 }

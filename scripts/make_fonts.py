@@ -19,6 +19,7 @@ FONTS = [
     ("SMALL", 17, 700, TEXT),
     ("TEXT", 19, 700, TEXT),
     ("TITLE", 22, 800, TEXT),
+    ("LARGE", 34, 800, TEXT),
     ("NUMBER", 40, 800, DIGITS),
     ("BIG", 54, 800, DIGITS),
     ("CLOCK", 78, 800, DIGITS),
@@ -121,10 +122,14 @@ def mute(p):
     p.line([(4, 3), (10, -3)])
 
 
-def no_wifi(p):
+def wifi(p):
     p.dot(0, 7, 2)
     p.line(arc(0, 7, 7, -2.3, -.85))
     p.line(arc(0, 7, 13, -2.3, -.85))
+
+
+def no_wifi(p):
+    wifi(p)
     p.line([(-8, 9), (8, -9)], 5.4, 0)
     p.line([(-8, 9), (8, -9)])
 
@@ -165,8 +170,25 @@ def snow(p):
         p.dot(x, y, 1.2)
 
 
+def face(p):
+    for x in (-5.8, 5.8):
+        p.draw.rounded_rectangle((*p.at(x - 3.8, -6.5), *p.at(x + 3.8, 6.5)), 2.6 * SCALE, fill=255)
+
+
+def info(p):
+    p.line(arc(0, 0, 10))
+    p.line([(0, -.5), (0, 5)])
+    p.dot(0, -5, 1.5)
+
+
+def key(p):
+    p.line(arc(-5, 4, 4.6))
+    p.line([(-1.6, .6), (8, -9)])
+    p.line([(5, -6), (8.4, -2.6)])
+
+
 # In the order of the enum Icon in Fonts.h, from U+E000
-ICONS = [timer, alarm, clock, chat, moon, settings, sound, mute, no_wifi, back, next_, sun, cloud, rain, storm, snow]
+ICONS = [timer, alarm, clock, chat, moon, settings, sound, mute, no_wifi, back, next_, sun, cloud, rain, storm, snow, wifi, face, info, key]
 
 
 def vlw(size, ascent, descent, glyphs):

@@ -81,6 +81,9 @@ void WifiSetupUI::onBack() {
 }
 
 void WifiSetupUI::onUpdate() {
+    bool isOnline = WiFi.status() == WL_CONNECTED;
+    if (isOnline != _isOnline) _needsRedraw = true; // The list marks the network in use
+    _isOnline = isOnline;
     updateScan();
     updateJoin();
 }
@@ -268,13 +271,13 @@ void WifiSetupUI::onPageDraw() {
             drawMessage("Connecting to", _ssid);
             break;
         case State::CONNECTED:
-            drawMessage("Connected to", _ssid);
-            drawButton(6, BUTTON_Y, 228, BUTTON_H, "Done", COLOR_ACCENT);
+            drawMessage("Connected to", _ssid, PageMood::GOOD);
+            drawButton(6, BUTTON_Y, 228, BUTTON_H, "Done", _style->accent);
             break;
         case State::FAILED:
-            drawMessage("Could not connect", _failReason);
-            drawButton(6, BUTTON_Y, 111, BUTTON_H, "Networks", COLOR_TILE);
-            drawButton(123, BUTTON_Y, 111, BUTTON_H, "Try again", COLOR_ACCENT);
+            drawMessage("Could not connect", _failReason, PageMood::BAD);
+            drawButton(6, BUTTON_Y, 111, BUTTON_H, "Networks", _style->tile);
+            drawButton(123, BUTTON_Y, 111, BUTTON_H, "Try again", _style->accent);
             break;
         default:
             break;
@@ -285,13 +288,13 @@ void WifiSetupUI::drawSignal(int x, int y, int32_t rssi) {
     int level = (rssi > -55) ? 4 : (rssi > -67) ? 3 : (rssi > -78) ? 2 : 1;
     for (int i = 0; i < 4; i++) {
         int h = 4 + i * 4;
-        _sprite->fillRect(x + i * 5, y + 8 - h, 3, h, i < level ? COLOR_TEXT : COLOR_DIM);
+        _sprite->fillRect(x + i * 5, y + 8 - h, 3, h, i < level ? _style->text : _style->dim);
     }
 }
 
 void WifiSetupUI::drawList() {
     if (_networks.empty()) {
-        drawMessage(_scanFailed ? "Scan failed" : "No networks found", "Tap Rescan");
+        drawMessage(_scanFailed ? "Scan failed" : "No networks found", "Tap Rescan", PageMood::BAD);
     }
 
     String currentSsid = (WiFi.status() == WL_CONNECTED) ? WiFi.SSID() : String();
@@ -300,15 +303,15 @@ void WifiSetupUI::drawList() {
         if (index >= _networks.size()) break;
 
         const Network& network = _networks[index];
-        int midY = ROW_Y + row * ROW_PITCH + ROW_H / 2;
-        drawRow(row, network.ssid, network.secured ? 170 : 122, network.ssid == currentSsid ? COLOR_ACCENT : COLOR_TILE);
-        if (!network.secured) drawText("open", 193, midY, FONT_TEXT, COLOR_TEXT, middle_right);
+        int midY = rowTop(row) + ROW_H / 2;
+        drawRow(row, network.ssid, network.secured ? 170 : 122, network.ssid == currentSsid ? _style->chosen : _style->tile);
+        if (!network.secured) drawText("open", 193, midY, _style->normal, _style->text, middle_right);
         drawSignal(203, midY, network.rssi);
     }
 
-    drawButton(6, BUTTON_Y, 72, BUTTON_H, "Rescan", COLOR_TILE);
-    drawButton(84, BUTTON_Y, 72, BUTTON_H, "Other", COLOR_TILE);
+    drawButton(6, BUTTON_Y, 72, BUTTON_H, "Rescan", _style->tile);
+    drawButton(84, BUTTON_Y, 72, BUTTON_H, "Other", _style->tile);
     if (pageCount() > 1) {
-        drawButton(162, BUTTON_Y, 72, BUTTON_H, "More", COLOR_TILE);
+        drawButton(162, BUTTON_Y, 72, BUTTON_H, "More", _style->tile);
     }
 }

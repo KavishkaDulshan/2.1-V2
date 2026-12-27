@@ -103,25 +103,28 @@ void WelcomeUI::onDraw() {
     const StepText& text = TEXTS[_step];
     drawHeader(text.title);
     for (int i = 0; i < LINE_COUNT; i++) {
-        drawText(text.lines[i], 120, LINE_Y + i * LINE_PITCH, FONT_TEXT, COLOR_TEXT);
+        drawText(text.lines[i], 120, LINE_Y + i * LINE_PITCH, _style->normal, _style->text);
     }
 
     for (int i = 0; i < STEP_COUNT; i++) {
-        _sprite->fillCircle(120 + (2 * i - STEP_COUNT + 1) * 9, DOTS_Y, i == _step ? 5 : 3, i == _step ? COLOR_TEXT : COLOR_OFF);
+        fillDot(120 + (2 * i - STEP_COUNT + 1) * 9, DOTS_Y, i == _step ? 5 : 3, i == _step ? _style->text : _style->off);
     }
 
     if (_step == HELLO) {
-        drawButton(6, BUTTON_Y, 111, BUTTON_H, "Skip", COLOR_TILE);
-        drawButton(123, BUTTON_Y, 111, BUTTON_H, "Start", COLOR_ACCENT);
+        _eyeRoom = EyeRoom::BELOW;
+        drawButton(6, BUTTON_Y, 111, BUTTON_H, "Skip", _style->tile);
+        drawButton(123, BUTTON_Y, 111, BUTTON_H, "Start", _style->accent);
         return;
     }
     if (setupPage() == PageLink::NONE) {
         bool isLast = (_step == STEP_COUNT - 1);
         if (isLast) {
-            drawMenuButton(_sprite, 42, STATE_Y - 12);
-            drawText("opens the menu.", 82, STATE_Y, FONT_TEXT, COLOR_TEXT, middle_left);
+            if (_style == &CLASSIC_STYLE) drawMenuButton(_sprite, 42, STATE_Y - 12);
+            else fillCard(24, STATE_Y - 2, 48, 5, 2, _style->dim); // The bar at the bottom of the face
+            drawText("opens the menu.", 82, STATE_Y, _style->normal, _style->text, middle_left);
         }
-        drawButton(6, BUTTON_Y, 228, BUTTON_H, isLast ? "Done" : "Next", COLOR_ACCENT);
+        else _eyeRoom = EyeRoom::BELOW;
+        drawButton(6, BUTTON_Y, 228, BUTTON_H, isLast ? "Done" : "Next", _style->accent);
         return;
     }
 
@@ -133,13 +136,13 @@ void WelcomeUI::onDraw() {
     } else {
         state = !_isOnline ? "Needs Wi-Fi first" : _step == CITY ? "No city yet" : "No key yet";
     }
-    _sprite->setFont(FONT_BOLD);
-    drawText(fitText(state, 228), 120, STATE_Y, FONT_BOLD, isStepDone() ? COLOR_ON : COLOR_WARN);
+    _sprite->setFont(_style->bold.font);
+    drawText(fitText(state, 228), 120, STATE_Y, _style->bold, isStepDone() ? _style->on : _style->warning);
 
     if (!isStepPossible()) {
-        drawButton(6, BUTTON_Y, 228, BUTTON_H, "Next", COLOR_ACCENT);
+        drawButton(6, BUTTON_Y, 228, BUTTON_H, "Next", _style->accent);
     } else {
-        drawButton(6, BUTTON_Y, 111, BUTTON_H, isStepDone() ? "Change" : "Later", COLOR_TILE);
-        drawButton(123, BUTTON_Y, 111, BUTTON_H, isStepDone() ? "Next" : "Set up", COLOR_ACCENT);
+        drawButton(6, BUTTON_Y, 111, BUTTON_H, isStepDone() ? "Change" : "Later", _style->tile);
+        drawButton(123, BUTTON_Y, 111, BUTTON_H, isStepDone() ? "Next" : "Set up", _style->accent);
     }
 }

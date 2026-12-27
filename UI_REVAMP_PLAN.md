@@ -1,6 +1,6 @@
 # Plan: a new look for the robot
 
-27 December 2026. Stages 1 and 2 are finished and stage 3 is ready to try, see section 9.
+27 December 2026. Stages 1 to 3 are finished and stage 4 is ready to try, see section 9.
 
 **Try it first:** open [ui_preview/index.html](ui_preview/index.html) in a browser. It shows the new eyes, reactions and screens, with as many dots as the robot's real screen.
 
@@ -167,7 +167,7 @@ Quiet mode means dark eyes, no vibration and no sound except the alarm.
 - `loop()` gives `Behaviour` what the robot senses (`Senses`), and `Behaviour` finds the events in it: taps, petting, being picked up or shaken. `loop()` reports noise, the robot's name, touches of the screen and a lost Wi-Fi directly.
 - Recording, ringing, timer, alarm, Wi-Fi and page jobs stay in `loop()`, shared by both themes. `chatActive` keeps its meaning.
 - The setup pages (`WifiSetupUI`, `CitySetupUI`, `ApiKeyUI`, `WelcomeUI`, `KeyboardPage`) keep their logic. Their colours and fonts move from constants in `TouchPage.h` into a style that each theme supplies. With Classic's style the pictures must be identical.
-- New NVS entries: `theme`, `eye_col`, `lively`, `quiet`, `quiet_from`, `quiet_to`, `h12`, `unit_f`, `face_time`.
+- New NVS entries: `theme`, `eye_col`, `lively`, `quiet`, `quiet_nights`, `quiet_from`, `quiet_to`, `h12`, `unit_f`, `face_time`.
 - `weatherTask` also has to keep `feels_like`, `humidity` and `wind.speed`.
 
 **Speed.** The display bus really runs at 40 MHz, so a full screen takes 31 ms and today's face area 12 ms. In the preview, the changed area of the new eyes was measured at 50 pictures a second, with one box per eye:
@@ -190,15 +190,17 @@ Goal: 50 pictures a second for the eyes (Classic about 43), 25 or more while a p
 
 **Measured in stage 3:** 53 to 62 pictures a second on every screen, and 26 to 41 while a screen slides in, the slowest during a chat. Afterwards the display was read back: on every screen it showed exactly the intended picture.
 
+**Measured in stage 4:** 55 to 62 pictures a second on every settings page, and 25 to 39 while a page slides in. The setup pages (Wi-Fi, city, AI key, welcome guide) are the same code in both themes. The eyes stay on them, and look worried when something fails.
+
 **Memory**
 
 | | Free now | New theme needs |
 | :--- | ---: | :--- |
-| Program storage | 880 KB | 146 KB for the screens and fonts of stage 3. 709 KB are left |
+| Program storage | 880 KB | 146 KB for the screens and fonts of stage 3, 62 KB for the settings of stage 4. 630 KB are left |
 | Slow memory (PSRAM) | several MB | about 300 KB for the two layers. 3.3 MB are left |
 | Fast memory | 36 KB at the lowest point | 4 KB for two line buffers (built in stage 1) |
 
-Fast memory is the tight one. In stage 1 it never fell below 45 KB, also during a spoken chat, and in stage 3 not below 38 KB.
+Fast memory is the tight one. In stage 1 it never fell below 45 KB, also during a spoken chat, in stage 3 not below 38 KB, and in stage 4 not below 35 KB.
 
 **Fonts:** Nunito (OFL licence) as smooth VLW fonts in 17, 19 and 22 px, and digits only in 40, 54 and 78 px.
 
@@ -210,11 +212,9 @@ Each stage is built on its own git branch, tested on the robot by me, and then t
 | :--- | :--- | :--- |
 | **1. Eyes** (finished) | Theme switch, the new eyes with all expressions, blinks and gaze. Chat and menus still look like Classic | Pictures a second, memory, 60 Classic screens identical |
 | **2. Reactions** (finished) | All reactions, mood, liveliness, listening, thinking and speaking eyes | Each event triggered by software, then by hand. No petting that turns into a chat |
-| **3. Daily screens** (ready to try) | Quick panel, chat, clock, weather, timer, ringing, quiet mode | Simulated touches on every button, alarm and timer over an open screen |
-| **4. Settings** | New settings and new colours for Wi-Fi, city, AI key, keyboard and welcome guide | The same tests as when those pages were built |
+| **3. Daily screens** (finished) | Quick panel, chat, clock, weather, timer, ringing, quiet mode | Simulated touches on every button, alarm and timer over an open screen |
+| **4. Settings** (ready to try) | New settings and new colours for Wi-Fi, city, AI key, keyboard and welcome guide | The same tests as when those pages were built |
 | **5. Finish** | Fine-tuning, long test, updated guides, New becomes the normal theme | Several hours without a restart or lost memory |
-
-Until stage 4, **Liveliness** is on the Display page of the menu while the New theme is on.
 
 Classic works at every stage, so there is always a way back.
 

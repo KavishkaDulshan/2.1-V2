@@ -20,13 +20,33 @@ enum class Liveliness : uint8_t { CALM, NORMAL, PLAYFUL }; // CALM: only answers
 
 void setTheme(Theme theme);
 Theme getTheme();
-void setLiveliness(Liveliness liveliness); // Only the New theme has it
-Liveliness getLiveliness();
-void setQuiet(bool enabled);              // The same. Dark eyes, no voice and no vibration, but the alarm and the timer still ring
-bool isQuiet();                           // False in Classic
 void setClockMode(bool enabled);
 void setClockColor(uint16_t color); // RGB565
-void setStatusBar(bool enabled, bool showWifi, bool showTime);
+void setStatusBar(bool enabled, bool showWifi, bool showTime); // Only Classic has one
+
+struct ClockColor { uint16_t color; const char* name; };
+static const ClockColor CLOCK_COLORS[] = {{0xFFFF, "White"}, {0xFFE0, "Yellow"}, {0xFD20, "Orange"},
+                                          {0xF800, "Red"}, {0x07E0, "Green"}, {0x07FF, "Cyan"}};
+static const int CLOCK_COLOR_COUNT = 6;
+
+// --- Only in the New theme ---
+void setLiveliness(Liveliness liveliness);
+Liveliness getLiveliness();
+void setQuiet(bool enabled); // Dark eyes, no voice and no vibration, but the alarm and the timer still ring
+bool isQuiet();              // False in Classic
+
+struct QuietNights { bool isOn; int from, to; }; // Minutes of the day. Quiet mode then goes on and off by itself
+void setQuietNights(const QuietNights& nights);
+QuietNights getQuietNights();
+
+struct ViewSettings {
+    int eyeColor = 0; // In EYE_PALETTES
+    bool is12Hours = false;
+    bool isFahrenheit = false;
+    bool hasTimeOnFace = true;
+};
+void setViewSettings(const ViewSettings& settings);
+const ViewSettings& getViewSettings();
 
 // --- Timer ---
 void startTimer(int minutes);

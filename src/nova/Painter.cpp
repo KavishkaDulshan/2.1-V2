@@ -1,6 +1,13 @@
 #include "Painter.h"
 #include <math.h>
 
+uint32_t Color::accent = 0x00F0FF, Color::accentDark = 0x08697C;
+
+void Color::setAccent(uint8_t red, uint8_t green, uint8_t blue) {
+    accent = (uint32_t)red << 16 | green << 8 | blue;
+    accentDark = Painter::mix(CARD, accent, 0.33f);
+}
+
 bool Painter::loadFonts() {
     bool isLoaded = true;
     for (int i = 0; i < (int)Type::COUNT; i++) isLoaded = typefaces[i].load() && isLoaded;
@@ -83,6 +90,11 @@ uint32_t Painter::mix(uint32_t from, uint32_t to, float part) {
         color |= (uint32_t)(a + (b - a) * part) << shift;
     }
     return color;
+}
+
+uint32_t Painter::fromRgb565(uint16_t color) {
+    uint32_t red = (color >> 11) * 255 / 31, green = (color >> 5 & 63) * 255 / 63, blue = (color & 31) * 255 / 31;
+    return red << 16 | green << 8 | blue;
 }
 
 static float coverage(float distance) { // Of a pixel, by a shape whose edge is this far away

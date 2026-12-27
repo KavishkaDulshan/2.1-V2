@@ -29,7 +29,17 @@ enum class EyeMove { FLOAT, BOUNCE, HOP, PULSE, BREATHE, TREMBLE, WOBBLE, SCAN, 
 enum class CoreShape { SQUARE, HEART, STAR, SWIRL };
 
 struct EyeColor { uint8_t outer[3], core[3]; }; // RGB
-static const EyeColor EYE_CYAN = {{0, 240, 255}, {130, 255, 255}};
+
+// The colours to choose from. Loving, sad and furious eyes always have their own
+struct EyePalette { const char* name; EyeColor awake; uint8_t asleep[3]; };
+static const int EYE_PALETTE_COUNT = 5;
+static const EyePalette EYE_PALETTES[EYE_PALETTE_COUNT] = {
+    {"Cyan",   {{0, 240, 255},   {130, 255, 255}}, {1, 178, 220}},
+    {"Amber",  {{255, 170, 20},  {255, 222, 110}}, {190, 126, 15}},
+    {"Green",  {{40, 225, 120},  {150, 255, 190}}, {30, 167, 89}},
+    {"Violet", {{150, 110, 255}, {205, 180, 255}}, {111, 81, 189}},
+    {"White",  {{205, 220, 235}, {255, 255, 255}}, {152, 163, 174}},
+};
 
 struct Expression {
     EyeShape left, right;
@@ -41,11 +51,12 @@ struct Expression {
     float blinkTime = 1;                  // Tired eyes blink slower
     EyeMove move = EyeMove::FLOAT;
     CoreShape core = CoreShape::SQUARE;
-    EyeColor color = EYE_CYAN;
+    EyeColor color = EYE_PALETTES[0].awake;
 };
 
-inline Expression makeExpression(ExpressionId id) {
+inline Expression makeExpression(ExpressionId id, const EyePalette& palette = EYE_PALETTES[0]) {
     Expression e;
+    e.color = palette.awake;
     EyeShape& l = e.left;
     EyeShape& r = e.right;
     auto look = [&](float x, float y) { e.gazeX = x; e.gazeY = y; e.hasGaze = true; };
@@ -68,7 +79,7 @@ inline Expression makeExpression(ExpressionId id) {
             l.sx = 1.10f; l.sy = 1.12f; l.dy = -4;
             r = l;
             e.core = CoreShape::STAR;
-            e.color = {{0, 240, 255}, {240, 255, 255}};
+            for (uint8_t& c : e.color.core) c += (255 - c) * 0.88f; // The star is nearly white
             e.move = EyeMove::HOP;
             break;
         case ExpressionId::CURIOUS:
@@ -129,7 +140,7 @@ inline Expression makeExpression(ExpressionId id) {
             l.open = 0; l.upperLid = 0.50f; l.dy = 20; // The lid stays down, or it would lift while the sleepy eye closes
             r = l;
             look(0, 0.7f);
-            e.color = {{1, 178, 220}, {1, 178, 220}};
+            for (int k = 0; k < 3; k++) e.color.outer[k] = e.color.core[k] = palette.asleep[k];
             e.move = EyeMove::BREATHE;
             e.canBlink = false;
             e.ease = 2.8f;

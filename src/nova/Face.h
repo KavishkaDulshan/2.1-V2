@@ -37,6 +37,7 @@ public:
     void setEnergy(float energy) { _energy = energy; } // 0 to 1. Tired eyes look around less often
     void setTilt(float x, float y); // Pixels
     void setPokedEye(int side); // -1 = left, 1 = right, 0 = none
+    void setPalette(int index); // In EYE_PALETTES
     void setBrightness(float brightness) { _targetBrightness = brightness; } // 0 to 1
     void update(float seconds); // Since the last call
     FacePose pose() const;
@@ -45,6 +46,7 @@ private:
     struct Motion { float x, y, scale, angle; }; // Of the whole face, from EyeMove
 
     ExpressionId _id = ExpressionId::CALM;
+    int _palette = 0;
     Expression _goal;
     EyeShape _now[2], _speed[2] = {still(), still()};
     float _color[6] = {0, 240, 255, 130, 255, 255};

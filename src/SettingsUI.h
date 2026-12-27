@@ -17,7 +17,10 @@ enum MenuLevel {
 };
 
 // The robot's menu. Settings that need a keyboard have their own page, opened with a PageLink
-class SettingsUI : public TouchPage {
+class SettingsUI : public TouchPage { // Only in Classic. The New theme has nova/SettingsViews
+public:
+    void openDisplay(); // The Display page, where the theme is chosen
+
 private:
     // A scrolling number wheel
     struct Drum {

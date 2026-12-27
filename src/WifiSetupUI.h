@@ -29,6 +29,7 @@ private:
 
     State _state = State::CLOSED;
     bool _hasNewCredentials = false;
+    bool _isOnline = false;
 
     // Scan
     std::vector<Network> _networks;

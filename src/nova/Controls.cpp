@@ -41,11 +41,16 @@ void Glide::limit(float low, float high) {
 
 // ================= WHEEL =================
 
-void Wheel::set(int lowest, int highest, int value, bool goesRound, const char* format) {
+void Wheel::init(int x, int y, int width, Label label, Type type) {
+    _box = Box::sized(x, y, width, HEIGHT);
+    _label = label;
+    _type = type;
+}
+
+void Wheel::set(int lowest, int highest, int value, bool goesRound) {
     _lowest = lowest;
     _highest = highest;
     _goesRound = goesRound;
-    _format = format;
     _goal = -1;
     // Many turns away from both ends, so there is always a number above and below
     _glide.set(((value - lowest) + (goesRound ? 100 * (highest - lowest + 1) : 0)) * ROW);
@@ -104,11 +109,46 @@ void Wheel::draw(Painter& paint) const {
     for (int row = middle - 2; row <= middle + 2; row++) {
         int number = valueAt(row);
         if (number < 0) continue;
-        char text[8];
-        snprintf(text, sizeof(text), _format, number);
         float distance = row - _glide.position / ROW;
         uint32_t color = Painter::mix(Color::TEXT, Color::BACKGROUND, min(1.0f, fabsf(distance) * 0.72f));
-        paint.text(text, _box.centerX(), _box.centerY() + (int)lroundf(distance * ROW), Type::NUMBER, color, Align::CENTER);
+        paint.text(_label(number), _box.centerX(), _box.centerY() + (int)lroundf(distance * ROW), _type, color, Align::CENTER);
     }
     paint.unclip();
+}
+
+// ================= VOLUME =================
+
+void VolumeBar::open() {
+    _volume = getVolume();
+    _isHeld = false;
+}
+
+bool VolumeBar::press(int x, int y) {
+    _isHeld = y >= _box.y0 - 4 && y < _box.y1 + 3;
+    return _isHeld;
+}
+
+bool VolumeBar::slide(int x) {
+    if (!_isHeld) return false;
+    int volume = constrain((int)lroundf((x - _box.x0) * 20.0f / _box.width()) * 5, 0, 100); // Steps of 5
+    if (volume == _volume) return false;
+    _volume = volume;
+    return true;
+}
+
+void VolumeBar::release() {
+    if (_isHeld) setVolume(_volume);
+    _isHeld = false;
+}
+
+void VolumeBar::draw(Painter& paint, int corner) const {
+    if (!paint.sees(_box)) return;
+    int y = _box.centerY();
+    paint.card(_box, corner, Color::CARD);
+    paint.clip(Box(_box.x0, _box.y0, _box.x0 + _box.width() * _volume / 100, _box.y1));
+    paint.card(_box, corner, Color::accentDark);
+    paint.unclip();
+    paint.icon(_volume > 0 ? Icon::SOUND : Icon::MUTE, _box.x0 + 24, y, Color::TEXT);
+    paint.text(String(_volume) + "%", _box.x1 - 14, y, Type::TEXT, Color::TEXT, Align::RIGHT);
+    if (_volume == 0) paint.text("Alarm silent too", _box.x0 + 46, y, Type::SMALL, Color::WARNING);
 }

@@ -82,12 +82,12 @@ Someone else talking close to the robot while you hold the sensor can start a ch
 | Clap or make another loud noise | Is startled and looks around |
 | Leave it alone | Looks around, yawns, and sleeps after 2 minutes, or after 1 minute at night |
 
-**Liveliness** in the menu under **Display** sets how much it does on its own: **Calm** (only answers you), **Normal** or **Playful**.
+**Liveliness** in the settings under **Face** sets how much it does on its own: **Calm** (only answers you), **Normal** or **Playful**.
 
 The robot understands you and thinks of answers with Groq, which needs Wi-Fi and an AI key. It makes its voice itself, so speaking has no daily limit. See [The Robot's Voice](#the-robots-voice).
 
 ### 3. The Screens of the New Theme
-Choose the theme in the menu under **Display**. In the New theme the robot's eyes stay on every screen, and three things are enough to use it:
+Choose the theme in Classic's menu under **Display**, or in New's settings under **Face**. In the New theme the robot's eyes stay on every screen, and three things are enough to use it:
 
 1. **Tap the bar at the bottom**, or swipe up from it, for the quick panel.
 2. **Tap or hold the sensor** to play or talk.
@@ -102,17 +102,27 @@ Choose the theme in the menu under **Display**. In the New theme the robot's eye
 | **Clock** | Large digits, date and weather. Tap the weather for details, tap anywhere else for the face |
 | **Weather** | Temperature, feels like, humidity and wind |
 
-**Quiet mode** makes the eyes dark and turns off vibration and every sound except the alarm and the timer. Answers are then only shown as text.
+**Quiet mode** makes the eyes dark and turns off vibration and every sound except the alarm and the timer. Answers are then only shown as text. It can also turn on by itself every night. If you switch it off at night, it comes back the next night.
 
-The panel closes after 15 seconds without a touch, and the other pages after 30. The clock and a running timer stay.
+**Settings** has five groups:
 
-### 4. The Menu
-In Classic, tap the button with three lines next to the eyes, or swipe in from the left or right edge. In New, open the quick panel and tap **Settings**. Settings are saved on the robot and survive a restart, except a running timer and a snoozing alarm.
+| Group | What is in it |
+| :--- | :--- |
+| **Connection** | Wi-Fi and the AI key |
+| **Face** | The colour of the eyes and of the buttons, the theme, and **Liveliness** |
+| **Sound** | Volume, vibration, quiet mode, and the times for **Quiet at night** |
+| **Clock, weather** | Your city, the colour of the clock, 24 or 12 hours, Celsius or Fahrenheit, and whether the face shows the time |
+| **System** | The welcome guide, restart, and erasing all settings |
+
+The panel closes after 15 seconds without a touch, the settings after a minute and the other pages after 30 seconds. The clock and a running timer stay.
+
+### 4. The Menu of Classic
+Tap the button with three lines next to the eyes, or swipe in from the left or right edge. In both themes, settings are saved on the robot and survive a restart, except a running timer and a snoozing alarm.
 
 | Tile | What it does |
 | :--- | :--- |
 | **Sound** | Volume, and a switch that turns all vibration off |
-| **Display** | Switches between the robot eyes and the clock, sets the clock colour, and chooses the theme: **Classic** or **New**. Classic also has the small status bar with Wi-Fi and time here, and New has **Liveliness** |
+| **Display** | Switches between the robot eyes and the clock, sets the clock colour, chooses the theme, and has the small status bar with Wi-Fi and time |
 | **Timer** | Starts or cancels a timer of 1 to 120 minutes |
 | **Alarm** | Rings once, every day or on weekdays |
 | **Weather** | Searches for your city, which also sets the clock's time zone |
@@ -121,7 +131,7 @@ In Classic, tap the button with three lines next to the eyes, or swipe in from t
 | **System** | Shows the welcome guide again, restarts the robot, or erases every setting |
 
 #### First-time setup
-A new robot starts with a short welcome guide that leads through these steps and explains how to talk to it. Every step can be skipped and done later in the menu.
+A new robot starts with a short welcome guide that leads through these steps and explains how to talk to it. Every step can be skipped and done later in the menu or the settings.
 
 1. **Wi-Fi:** tap your network, type the password and tap **Join**. For a hidden network, tap **Other** and type its name first. Only WPA2/WPA3 and open networks are supported.
 2. **Weather:** type your city, tap **Search** and pick it from the list.
@@ -146,7 +156,7 @@ The Classic theme has an animated full-screen clock with live weather.
 - **Alarm:** the robot plays a tone, vibrates and shows a ringing bell for up to a minute. Tap **Snooze 10 min** to be reminded again, or **Stop** or the touch sensor to end it. The tone follows the volume, so at 0% it only vibrates. The alarm follows the time shown on the robot's clock, so it needs Wi-Fi after a restart to know the time.
 
 ### 7. Factory Reset
-Use **Erase all settings** under **System** in the menu. It asks first, then erases all settings, including Wi-Fi and the AI key. The robot then starts with the welcome guide, like a new one.
+Use **Erase all settings** under **System** in the menu or the settings. It asks first, then erases all settings, including Wi-Fi and the AI key. The robot then starts with the welcome guide, like a new one.
 
 ---
 

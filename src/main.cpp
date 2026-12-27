@@ -98,7 +98,11 @@ NovaUI nova;         // The New theme, and how its face reacts
 Behaviour behaviour;
 Theme theme = Theme::CLASSIC;
 Liveliness liveliness = Liveliness::NORMAL;
-bool isQuietChosen = false;
+bool isQuietChosen = false;                     // By hand
+QuietNights quietNights = {false, 22 * 60, 7 * 60};
+bool isQuietTime = false;                       // The clock is between these times
+bool isQuietNight = false;                      // And nobody has switched quiet mode off since
+ViewSettings viewSettings;
 Weather currentWeather; // Under eyes.mutex. Classic has its own copy in eyes
 SettingsUI settingsUI;
 WifiSetupUI wifiSetupUI;
@@ -225,9 +229,10 @@ bool isChatBusy() {
 }
 
 // The robot must not react to its own voice, or to keywords inside a question.
-// Someone who holds the sensor may still begin with the wake word, so it stays on until then
+// Someone who holds the sensor may still begin with the wake word, so it stays on until then.
+// The check of an AI key needs the same core, and takes much longer next to it
 bool keywordsPaused() {
-    return (is_recording_llm && hasWakeWord) || llm_process_pending || llm_busy || GroqClient::is_tts_playing;
+    return (is_recording_llm && hasWakeWord) || llm_process_pending || llm_busy || GroqClient::is_tts_playing || apiKeyCheck == KeyState::BUSY;
 }
 
 // ignoreMs: sound at the start that cannot be speech
@@ -273,7 +278,7 @@ static void restoreFace() {
     eyes.setEmotion(chatActive ? NEUTRAL : guardMode ? GUARDING : eyes.baseEmotion);
 }
 
-// ================= ACTIONS FOR THE SETTINGS PAGES (RobotControl.h) =================
+// ================= ACTIONS FOR THE SCREENS (RobotControl.h) =================
 
 void setVolume(int percent) {
     preferences.putUInt("vol", percent);
@@ -511,12 +516,45 @@ Liveliness getLiveliness() {
 }
 
 void setQuiet(bool enabled) {
-    isQuietChosen = enabled;
-    preferences.putBool("quiet", enabled);
+    isQuietNight = enabled && isQuietTime; // Then it ends in the morning
+    isQuietChosen = enabled && !isQuietTime;
+    preferences.putBool("quiet", isQuietChosen);
 }
 
 bool isQuiet() {
-    return isQuietChosen && theme == Theme::NEW;
+    return (isQuietChosen || isQuietNight) && theme == Theme::NEW;
+}
+
+void setQuietNights(const QuietNights& nights) {
+    quietNights = nights;
+    preferences.putBool("quiet_nights", nights.isOn);
+    preferences.putShort("quiet_from", nights.from);
+    preferences.putShort("quiet_to", nights.to);
+}
+
+QuietNights getQuietNights() {
+    return quietNights;
+}
+
+// Quiet mode goes on and off with the clock. In between it can be changed by hand
+static void trackQuietNight(int minute) { // Of the day
+    const QuietNights& nights = quietNights;
+    bool isAfterStart = minute >= nights.from, isBeforeEnd = minute < nights.to;
+    bool isTime = nights.isOn && (nights.from <= nights.to ? isAfterStart && isBeforeEnd : isAfterStart || isBeforeEnd);
+    if (isTime != isQuietTime) isQuietNight = isTime;
+    isQuietTime = isTime;
+}
+
+void setViewSettings(const ViewSettings& settings) {
+    viewSettings = settings;
+    preferences.putUChar("eye_col", settings.eyeColor);
+    preferences.putBool("h12", settings.is12Hours);
+    preferences.putBool("unit_f", settings.isFahrenheit);
+    preferences.putBool("face_time", settings.hasTimeOnFace);
+}
+
+const ViewSettings& getViewSettings() {
+    return viewSettings;
 }
 
 // After a page or the clock. The New theme fills the display itself
@@ -527,7 +565,29 @@ static void clearDisplay() {
 
 static void openPage(TouchPage* page, bool isTouched) {
     activePage = page;
+    page->setStyle(theme == Theme::NEW ? novaPageStyle() : CLASSIC_STYLE);
     page->open(isTouched);
+}
+
+static void closePage() {
+    activePage = nullptr;
+    clearDisplay();
+}
+
+static TouchPage* linkingPage = nullptr; // Comes back when a setup page closes, nullptr = the main view
+
+static void openLink(PageLink link, bool isTouched) {
+    if (link == PageLink::WIFI || link == PageLink::WEATHER || link == PageLink::AI_KEY) linkingPage = activePage;
+    switch (link) {
+        case PageLink::WIFI:    openPage(&wifiSetupUI, isTouched); break;
+        case PageLink::WEATHER: openPage(&citySetupUI, isTouched); break;
+        case PageLink::AI_KEY:  openPage(&apiKeyUI, isTouched); break;
+        case PageLink::WELCOME:
+            welcomeUI.restart();
+            openPage(&welcomeUI, isTouched);
+            break;
+        case PageLink::NONE: break;
+    }
 }
 
 // How much of the answer has been spoken, 0 to 1
@@ -544,8 +604,9 @@ static float spokenPart() {
     return hasSpoken ? 1 : 0; // Before that, the text is still arriving
 }
 
-// Everything on the display in the New theme, except for the settings pages
+// Everything on the display in the New theme
 static void updateNova(bool isTouched, int16_t x, int16_t y) {
+    nova.stage.face.setBrightness(isQuiet() && !isRinging ? 0.4f : 1);
     if (isTouched) {
         lastInteractionTime = millis();
         behaviour.feelContact();
@@ -554,6 +615,10 @@ static void updateNova(bool isTouched, int16_t x, int16_t y) {
             emotionOverrideTimer = millis();
             hasEmotionOverride = true;
         }
+    }
+    if (activePage != nullptr && !isRinging) {
+        nova.updateSetup(*activePage, isTouched, x, y);
+        return;
     }
 
     NovaState state;
@@ -568,14 +633,13 @@ static void updateNova(bool isTouched, int16_t x, int16_t y) {
     state.ringText = eyes.ringText;
     state.isClockHome = eyes.baseEmotion == CLOCK_MODE;
     state.needsWifi = savedSsid == "";
-    nova.stage.face.setBrightness(isQuiet() && !isRinging ? 0.4f : 1);
     nova.update(state);
 
     eyes.setPokedEye(guardMode ? nova.pokedEye() : 0); // Counts them, too many make a guarding robot angry
-    switch (nova.takeRequest()) {
-        case PageRequest::SETTINGS: openPage(&settingsUI, isTouched); break;
-        case PageRequest::WIFI:     openPage(&wifiSetupUI, isTouched); break;
-        case PageRequest::NONE:     break;
+    openLink(nova.takeLink(), isTouched);
+    if (theme == Theme::CLASSIC) { // Has just been chosen. The way back is on the same page there
+        openPage(&settingsUI, isTouched);
+        settingsUI.openDisplay();
     }
 }
 
@@ -696,6 +760,11 @@ static String transcribeQuestion() {
 }
 
 // --- LLM Background Task ---
+static String temperatureText(float celsius) {
+    bool isFahrenheit = viewSettings.isFahrenheit && theme == Theme::NEW;
+    return String((int)(isFahrenheit ? celsius * 1.8f + 32 : celsius)) + (isFahrenheit ? "°F" : "°C");
+}
+
 void llmTask(void *pvParameters) {
     while (true) {
         if (apiKeyCheck == KeyState::BUSY) {
@@ -783,7 +852,7 @@ void llmTask(void *pvParameters) {
                         std::unique_lock<std::recursive_mutex> lock(eyes.mutex); // For the weather and time
                         String sysContext = "You are Two Point One (2.1), a cute, affectionate, and highly empathetic desktop robot companion. "
                                             "Your creator is Kavishka Dulshan. Only mention him if directly asked. "
-                                            "Live Telemetry — Location: " + weatherCity + " | Weather: " + String((int)eyes.weatherTemp) + "°C, " + eyes.weatherCondition + " | "
+                                            "Live Telemetry — Location: " + weatherCity + " | Weather: " + temperatureText(eyes.weatherTemp) + ", " + eyes.weatherCondition + " | "
                                             "Local Time: " + eyes.timeString + " | Your Current Emotional State: " + emotionStr + ". "
                                             "Rules: "
                                             "1. If asked about your nature, playfully acknowledge you have a tiny silicon brain powered by AI. "
@@ -1080,6 +1149,13 @@ void setup() {
   theme = preferences.getUChar("theme", 0) == (uint8_t)Theme::NEW ? Theme::NEW : Theme::CLASSIC;
   liveliness = (Liveliness)min((int)preferences.getUChar("lively", (uint8_t)Liveliness::NORMAL), 2);
   isQuietChosen = preferences.getBool("quiet", false);
+  quietNights.isOn = preferences.getBool("quiet_nights", false);
+  quietNights.from = constrain((int)preferences.getShort("quiet_from", quietNights.from), 0, 1439);
+  quietNights.to   = constrain((int)preferences.getShort("quiet_to", quietNights.to), 0, 1439);
+  viewSettings.eyeColor      = min((int)preferences.getUChar("eye_col", 0), EYE_PALETTE_COUNT - 1);
+  viewSettings.is12Hours     = preferences.getBool("h12", false);
+  viewSettings.isFahrenheit  = preferences.getBool("unit_f", false);
+  viewSettings.hasTimeOnFace = preferences.getBool("face_time", true);
   settingsUI.init(&pageSprite);
   wifiSetupUI.init(&pageSprite);
   citySetupUI.init(&pageSprite);
@@ -1143,6 +1219,7 @@ void setup() {
 
   if (!multiNetStart()) {
       chatUI.addMessage("My voice model is missing, so I cannot hear keywords.", false);
+      nova.showMessages();
   }
   robotVoiceStart(); // Without it the robot uses Groq's voice
   if (!speechDetector.init()) Serial.println("❌ ERR: No memory for the speech detector!");
@@ -1201,6 +1278,7 @@ void loop() {
       // Ring when the displayed clock reaches the alarm time
       static int lastMinute = -1;
       int minute = displayTime.tm_hour * 60 + displayTime.tm_min;
+      trackQuietNight(minute);
       if (minute != lastMinute) {
           lastMinute = minute;
           bool isWeekday = displayTime.tm_wday >= 1 && displayTime.tm_wday <= 5;
@@ -1706,8 +1784,14 @@ void loop() {
   if (activePage != nullptr && !isRinging) {
       if (isScreenTouched) lastInteractionTime = millis(); // Don't fall asleep while someone is typing
 
-      activePage->update(isScreenTouched, tx, ty);
-      activePage->draw();
+      if (theme == Theme::NEW) {
+          isNovaShown = true;
+          if (!wasNovaShown) nova.show(isScreenTouched);
+          updateNova(isScreenTouched, tx, ty);
+      } else {
+          activePage->update(isScreenTouched, tx, ty);
+          activePage->draw();
+      }
 
       // Only set after a successful connection, so a typo never replaces working credentials
       if (wifiSetupUI.hasNewCredentials()) {
@@ -1718,26 +1802,15 @@ void loop() {
           wifiSetupUI.clearCredentials();
       }
 
-      static TouchPage* linkingPage = &settingsUI; // Comes back when a setup page closes
-      PageLink link = activePage->takeLink();
-      if (link == PageLink::WIFI || link == PageLink::WEATHER || link == PageLink::AI_KEY) linkingPage = activePage;
-      switch (link) {
-          case PageLink::WIFI:    openPage(&wifiSetupUI, isScreenTouched); break;
-          case PageLink::WEATHER: openPage(&citySetupUI, isScreenTouched); break;
-          case PageLink::AI_KEY:  openPage(&apiKeyUI, isScreenTouched); break;
-          case PageLink::WELCOME:
-              welcomeUI.restart();
-              openPage(&welcomeUI, isScreenTouched);
-              break;
-          case PageLink::NONE:
-              if (!activePage->wantsToClose()) break;
-              if (activePage == &settingsUI || activePage == &welcomeUI) {
-                  activePage = nullptr;
-                  clearDisplay();
-              } else {
-                  openPage(linkingPage, isScreenTouched);
-              }
-              break;
+      if (theme == Theme::NEW && activePage == &settingsUI) { // Has just been chosen
+          nova.open(Page::LOOK);
+          closePage();
+      } else if (activePage->wantsToClose()) {
+          bool isSetupPage = activePage != &settingsUI && activePage != &welcomeUI;
+          if (isSetupPage && linkingPage != nullptr) openPage(linkingPage, isScreenTouched);
+          else closePage();
+      } else {
+          openLink(activePage->takeLink(), isScreenTouched);
       }
   } else {
       eyes.update();

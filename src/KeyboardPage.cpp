@@ -147,11 +147,12 @@ void KeyboardPage::onDraw() {
 
 void KeyboardPage::drawField() {
     // The line above the field explains what is still missing, otherwise what the text is for
-    _sprite->setFont(FONT_TEXT);
+    _sprite->setFont(_style->normal.font);
     bool needsHint = !canSubmit() && _field.hint[0] != 0;
-    drawText(fitText(needsHint ? String(_field.hint) : _field.caption, 228), 120, 54, FONT_TEXT, needsHint ? COLOR_WARN : COLOR_DIM);
+    drawText(fitText(needsHint ? String(_field.hint) : _field.caption, 228), 120, _style->noteY, _style->normal, needsHint ? _style->warning : _style->dim);
 
-    _sprite->fillRoundRect(6, 66, 228, 50, 6, COLOR_TILE);
+    const int fieldY = _style->fieldY, fieldH = KEYBOARD_Y - 4 - fieldY, middleY = fieldY + fieldH / 2;
+    fillCard(6, fieldY, 228, fieldH, _style->corner * 3 / 4, _style->tile);
     String text = *_field.text;
     if (_field.canHide && _hidden) {
         for (size_t i = 0; i < text.length(); i++) text.setCharAt(i, '*');
@@ -160,7 +161,7 @@ void KeyboardPage::drawField() {
 
     // Text that is too long for the field shows its end, where the typing happens
     if (_field.isLong) {
-        _sprite->setFont(&fonts::Font2);
+        _sprite->setFont(_style->small.font);
         std::vector<String> lines(1);
         for (size_t i = 0; i < text.length(); i++) {
             if (_sprite->textWidth(lines.back() + text[i]) > 212) lines.push_back("");
@@ -168,16 +169,16 @@ void KeyboardPage::drawField() {
         }
         size_t first = lines.size() > LONG_FIELD_LINES ? lines.size() - LONG_FIELD_LINES : 0;
         for (size_t i = first; i < lines.size(); i++) {
-            drawText(lines[i], 14, 75 + (i - first) * 16, &fonts::Font2, COLOR_TEXT, middle_left);
+            drawText(lines[i], 14, middleY + ((int)(i - first) - 1) * _style->linePitch, _style->small, _style->text, middle_left);
         }
     } else {
-        _sprite->setFont(FONT_BOLD);
+        _sprite->setFont(_style->bold.font);
         int fieldWidth = _field.canHide ? 140 : 208;
         while (_sprite->textWidth(text) > fieldWidth) text.remove(0, 1);
-        drawText(text, 16, 91, FONT_BOLD, COLOR_TEXT, middle_left);
+        drawText(text, 16, middleY, _style->bold, _style->text, middle_left);
     }
 
-    if (_field.canHide) drawButton(172, 70, 58, 42, _hidden ? "Show" : "Hide", COLOR_OFF);
+    if (_field.canHide) drawButton(172, fieldY + 4, 58, fieldH - 8, _hidden ? "Show" : "Hide", _style->off);
 }
 
 void KeyboardPage::drawKeys() {
@@ -186,7 +187,8 @@ void KeyboardPage::drawKeys() {
         bool highlighted = ((int)i == _pressedKey) ||
                            (key.code == KEY_SHIFT && _shift) ||
                            (key.code == KEY_SUBMIT && canSubmit());
-        _sprite->fillRoundRect(key.x + 1, key.y + 1, key.w - 2, key.h - 2, 4, highlighted ? COLOR_ACCENT : COLOR_TILE);
+        uint16_t color = highlighted ? _style->accent : _style->tile;
+        fillCard(key.x + 1, key.y + 1, key.w - 2, key.h - 2, _style->corner / 2, color);
 
         String label;
         switch (key.code) {
@@ -197,15 +199,15 @@ void KeyboardPage::drawKeys() {
             case ' ':           label = "space"; break;
             default:            label = String(key.code); break;
         }
-        drawText(label, key.x + key.w / 2, key.y + key.h / 2, label.length() == 1 ? FONT_TITLE : FONT_BOLD,
-                 key.code == KEY_SUBMIT && !canSubmit() ? COLOR_DIM : COLOR_TEXT);
+        drawText(label, key.x + key.w / 2, key.y + key.h / 2, label.length() == 1 ? _style->key : _style->bold,
+                 key.code == KEY_SUBMIT && !canSubmit() ? _style->dim : textOn(color));
     }
 
     // The finger covers these small keys, so show the pressed character above it
     if (_pressedKey != -1 && _keys[_pressedKey].code > ' ') {
         const Key& key = _keys[_pressedKey];
         int x = constrain(key.x + key.w / 2 - 22, 0, 196);
-        _sprite->fillRoundRect(x, key.y - 50, 44, 48, 6, COLOR_ACCENT);
-        drawText(String(key.code), x + 22, key.y - 26, &fonts::FreeSansBold24pt7b, COLOR_TEXT);
+        fillCard(x, key.y - 50, 44, 48, _style->corner * 3 / 4, _style->accent);
+        drawText(String(key.code), x + 22, key.y - 26, _style->large, _style->onAccent);
     }
 }

@@ -11,10 +11,6 @@ static const int TILE_W = 111;
 static const int TILE_H = 64;
 static const int TILE_PITCH = 68;
 
-struct ClockColor { uint16_t color; const char* name; };
-static const ClockColor CLOCK_COLORS[] = {{0xFFFF, "White"}, {0xFFE0, "Yellow"}, {0xFD20, "Orange"},
-                                          {0xF800, "Red"}, {0x07E0, "Green"}, {0x07FF, "Cyan"}};
-static const int CLOCK_COLOR_COUNT = 6;
 static const int SWATCH_Y = 136;
 static const int SWATCH_H = 46;
 static const int SWATCH_PITCH = 38;
@@ -90,6 +86,11 @@ bool SettingsUI::Drum::settle() {
 void SettingsUI::onOpen() {
     _hasApiKey = hasApiKey();
     openMenu(LEVEL_GRID);
+}
+
+void SettingsUI::openDisplay() {
+    open();
+    openMenu(LEVEL_DISPLAY);
 }
 
 void SettingsUI::openMenu(MenuLevel menu) {
@@ -222,10 +223,9 @@ void SettingsUI::handleDisplayTap(int16_t x, int16_t y) {
         int index = (x - 6) / SWATCH_PITCH;
         if (index < CLOCK_COLOR_COUNT) setClockColor(CLOCK_COLORS[index].color);
     } else if (rowAt(y) == 3) {
-        if (getTheme() == Theme::CLASSIC) openMenu(LEVEL_STATUS_BAR);
-        else setLiveliness((Liveliness)(((int)getLiveliness() + 1) % 3));
+        openMenu(LEVEL_STATUS_BAR);
     } else if (y >= BUTTON_Y) {
-        setTheme(getTheme() == Theme::CLASSIC ? Theme::NEW : Theme::CLASSIC);
+        setTheme(Theme::NEW); // loop() closes this menu
     }
 }
 
@@ -357,14 +357,9 @@ void SettingsUI::drawDisplayMenu() {
     }
     drawText("Clock colour: " + name, 120, 119, FONT_TEXT, COLOR_TEXT);
 
-    if (getTheme() == Theme::CLASSIC) {
-        drawRow(3, "Status bar", 180, COLOR_TILE);
-        drawText(">", 218, ROW_Y + 3 * ROW_PITCH + ROW_H / 2, FONT_BOLD, COLOR_DIM);
-    } else { // It has no status bar
-        static const char* const NAMES[] = {"Calm", "Normal", "Playful"};
-        drawRow(3, String("Liveliness: ") + NAMES[(int)getLiveliness()], 210, COLOR_TILE);
-    }
-    drawButton(6, BUTTON_Y, 228, BUTTON_H, getTheme() == Theme::CLASSIC ? "Theme: Classic" : "Theme: New", COLOR_TILE);
+    drawRow(3, "Status bar", 180, COLOR_TILE);
+    drawText(">", 218, ROW_Y + 3 * ROW_PITCH + ROW_H / 2, FONT_BOLD, COLOR_DIM);
+    drawButton(6, BUTTON_Y, 228, BUTTON_H, "Theme: Classic", COLOR_TILE);
 }
 
 void SettingsUI::drawStatusBarMenu() {

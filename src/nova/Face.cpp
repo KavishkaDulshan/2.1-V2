@@ -48,13 +48,19 @@ void Face::setExpression(ExpressionId id) {
     _since = 0;
 
     _id = id;
-    _goal = makeExpression(id);
+    _goal = makeExpression(id, EYE_PALETTES[_palette]);
     if (_goal.hasGaze) {
         _targetX = _goal.gazeX;
         _targetY = _goal.gazeY;
     } else {
         _nextLook = 0.5f;
     }
+}
+
+void Face::setPalette(int index) {
+    if (index == _palette) return;
+    _palette = index;
+    _goal = makeExpression(_id, EYE_PALETTES[index]);
 }
 
 void Face::blink() {

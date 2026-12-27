@@ -1,6 +1,7 @@
 #ifndef NOVA_CONTROLS_H
 #define NOVA_CONTROLS_H
 
+#include "../RobotControl.h"
 #include "Painter.h"
 
 // A value that follows the finger, and rolls on for a moment when the finger lets go
@@ -22,9 +23,10 @@ private:
 class Wheel {
 public:
     static const int ROW = 48, HEIGHT = 3 * ROW;
+    typedef String (*Label)(int value);
 
-    void init(int x, int y, int width) { _box = Box::sized(x, y, width, HEIGHT); }
-    void set(int lowest, int highest, int value, bool goesRound, const char* format);
+    void init(int x, int y, int width, Label label, Type type = Type::NUMBER);
+    void set(int lowest, int highest, int value, bool goesRound);
     void turnTo(int value);        // Rolls there
     int value() const;
     Box box() const { return _box; }
@@ -40,10 +42,30 @@ private:
     Glide _glide;
     int _lowest = 0, _highest = 0;
     bool _goesRound = false;
-    const char* _format = "%d";
+    Label _label = nullptr;
+    Type _type = Type::NUMBER;
     float _goal = -1;              // Rolls to this row, -1 = to the closest one
 
     int valueAt(int row) const;
+};
+
+// The volume, as a wide bar that follows the finger
+class VolumeBar {
+public:
+    explicit VolumeBar(const Box& box) : _box(box) {}
+    void open();                                  // Reads the volume
+    Box box() const { return _box; }
+
+    bool press(int x, int y);                     // True = the finger is on it
+    bool isHeld() const { return _isHeld; }
+    bool slide(int x);                            // True = has changed, so draw it again
+    void release();                               // Sets the volume. That saves it, so only once
+    void draw(Painter& paint, int corner) const;
+
+private:
+    Box _box;
+    int _volume = 0;
+    bool _isHeld = false;
 };
 
 #endif // NOVA_CONTROLS_H

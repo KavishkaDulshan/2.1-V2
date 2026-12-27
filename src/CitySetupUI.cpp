@@ -102,22 +102,22 @@ void CitySetupUI::onPageDraw() {
                 const City& city = cityResults()[_firstResult + row];
                 String label = city.name + ", ";
                 if (city.state.length() > 0) label += city.state + ", ";
-                drawRow(row, label + city.country, 204, COLOR_TILE);
+                drawRow(row, label + city.country, 204, _style->tile);
             }
             if (cityResults().size() > ROWS_PER_PAGE) {
-                drawButton(6, BUTTON_Y, 150, BUTTON_H, "Search again", COLOR_TILE);
-                drawButton(162, BUTTON_Y, 72, BUTTON_H, "More", COLOR_TILE);
+                drawButton(6, BUTTON_Y, 150, BUTTON_H, "Search again", _style->tile);
+                drawButton(162, BUTTON_Y, 72, BUTTON_H, "More", _style->tile);
             } else {
-                drawButton(6, BUTTON_Y, 228, BUTTON_H, "Search again", COLOR_TILE);
+                drawButton(6, BUTTON_Y, 228, BUTTON_H, "Search again", _style->tile);
             }
             break;
         case State::FAILED:
-            drawMessage(_message1, _message2);
-            drawButton(6, BUTTON_Y, 228, BUTTON_H, "Try again", COLOR_ACCENT);
+            drawMessage(_message1, _message2, PageMood::BAD);
+            drawButton(6, BUTTON_Y, 228, BUTTON_H, "Try again", _style->accent);
             break;
         case State::SAVED:
-            drawMessage(_message1, _message2);
-            drawButton(6, BUTTON_Y, 228, BUTTON_H, "Done", COLOR_ACCENT);
+            drawMessage(_message1, _message2, PageMood::GOOD);
+            drawButton(6, BUTTON_Y, 228, BUTTON_H, "Done", _style->accent);
             break;
         default:
             break;

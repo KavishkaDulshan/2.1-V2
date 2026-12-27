@@ -5,10 +5,9 @@
 #include <WiFi.h>
 #include <math.h>
 
-extern RobotEyes eyes; // The time and the clock colour, which only loop() changes
+extern RobotEyes eyes; // The clock colour, which only loop() changes
 extern ChatUI chatUI;  // The messages
 
-static const int CORNER = 14;
 static const int HEADER_Y = 27;
 
 // ================= FOR ALL VIEWS =================
@@ -38,10 +37,11 @@ void View::drawButton(Painter& paint, const Box& button, const String& label, ui
     paint.text(label, button.centerX(), button.centerY(), type, textColor, Align::CENTER);
 }
 
-void View::drawHeader(Painter& paint, const String& title) const {
+void View::drawHeader(Painter& paint, const String& title, int maxWidth) const {
     paint.card(Box::sized(6, 5, 48, 43), 12, Color::CARD);
     paint.icon(Icon::BACK, 30, HEADER_Y, Color::TEXT);
-    paint.text(title, 64, HEADER_Y, Type::TITLE, Color::TEXT);
+    Type type = Painter::width(title, Type::TITLE) <= maxWidth ? Type::TITLE : Painter::width(title, Type::TEXT) <= maxWidth ? Type::TEXT : Type::SMALL;
+    paint.text(Painter::fit(title, type, maxWidth), 64, HEADER_Y, type, Color::TEXT);
 }
 
 // The icons in the upper right corner. There is only what matters now
@@ -70,10 +70,21 @@ static void drawStatus(Painter& paint) {
     if (timer > 0) paint.text(String(timer) + " min", x + 10, 18, Type::SMALL, Color::DIM, Align::RIGHT);
 }
 
-static String minuteOfDay(int minute) {
-    char text[16];
-    snprintf(text, sizeof(text), "%02d:%02d", minute / 60, minute % 60);
+static int hourOn12(int hour) {
+    return hour % 12 == 0 ? 12 : hour % 12;
+}
+
+String clockText(int minuteOfDay, bool hasSuffix) {
+    int hour = minuteOfDay / 60, minute = minuteOfDay % 60;
+    char text[24];
+    if (getViewSettings().is12Hours) snprintf(text, sizeof(text), "%d:%02d%s", hourOn12(hour), minute, !hasSuffix ? "" : hour < 12 ? " AM" : " PM");
+    else snprintf(text, sizeof(text), "%02d:%02d", hour, minute);
     return text;
+}
+
+static String timeNow(bool hasSuffix) {
+    struct tm now;
+    return getClockTime(&now) ? clockText(now.tm_hour * 60 + now.tm_min, hasSuffix) : String("--:--");
 }
 
 static String timeLeft(int seconds) {
@@ -93,16 +104,49 @@ static Icon weatherIcon(const Weather& weather) {
 }
 
 static String withDegree(float celsius) {
-    return String((int)lroundf(celsius)) + "\xC2\xB0";
+    return String((int)lroundf(getViewSettings().isFahrenheit ? celsius * 1.8f + 32 : celsius)) + "\xC2\xB0";
+}
+
+// ================= TWO WHEELS =================
+
+void WheelsView::onUpdate(float seconds) {
+    if (_left.update(seconds)) redraw(_left.box());
+    if (_right.update(seconds)) redraw(_right.box());
+}
+
+bool WheelsView::onPress(int x, int y) {
+    _lastY = y;
+    _turning = _left.box().contains(x, y) ? &_left : _right.box().contains(x, y) ? &_right : nullptr;
+    return false;
+}
+
+void WheelsView::onDrag(int x, int y) {
+    if (_turning != nullptr) _turning->drag(y - _lastY);
+    _lastY = y;
+}
+
+void WheelsView::onRelease() {
+    _left.release();
+    _right.release();
+}
+
+bool WheelsView::tapWheel(int x, int y) {
+    Wheel* wheel = _left.box().contains(x, y) ? &_left : _right.box().contains(x, y) ? &_right : nullptr;
+    if (wheel != nullptr) wheel->tap(y);
+    return wheel != nullptr;
 }
 
 // ================= FACE =================
 
 static const int BAR_TOUCH_Y = 262; // From here down a tap opens the panel
-static const Box FACE_TIME(0, 0, 80, 34), FACE_END(0, 270, 240, 320);
+static const Box FACE_TIME(0, 0, 90, 34), FACE_END(0, 270, 240, 320);
+
+String FaceView::time() {
+    return isClockSet() && getViewSettings().hasTimeOnFace ? timeNow(true) : String();
+}
 
 String FaceView::info() const {
-    return eyes.timeString + "," + status() + "," + _ui.state().needsWifi;
+    return time() + "," + status() + "," + _ui.state().needsWifi;
 }
 
 void FaceView::onOpen() {
@@ -119,7 +163,7 @@ void FaceView::onUpdate(float seconds) {
 }
 
 void FaceView::draw(Painter& paint) {
-    if (isClockSet()) paint.text(eyes.timeString, 12, 18, Type::SMALL, Color::DIM);
+    paint.text(time(), 12, 18, Type::SMALL, Color::DIM);
     drawStatus(paint);
     if (_ui.state().needsWifi) paint.text("Tap here to set up Wi-Fi", 120, 285, Type::SMALL, Color::WARNING, Align::CENTER);
     paint.card(Box::sized(96, 306, 48, 5), 2, Color::BAR);
@@ -163,7 +207,7 @@ void FaceView::onRelease() {
 
 void FaceView::onTap(int x, int y) {
     if (y < BAR_TOUCH_Y) return;
-    if (_ui.state().needsWifi) _ui.requestWifi();
+    if (_ui.state().needsWifi) _ui.openLink(PageLink::WIFI);
     else _ui.open(Page::PANEL);
 }
 
@@ -379,7 +423,7 @@ void ChatView::drawConversation(Painter& paint) {
         int y = CHAT_TEXT.y0 + line.y - _shownScroll;
         String text = message.text.substring(line.start, line.start + line.length);
         if (message.isUser) {
-            paint.text(text, TEXT_X, y, Type::TEXT, Color::ACCENT);
+            paint.text(text, TEXT_X, y, Type::TEXT, Color::accent);
             continue;
         }
         bool isLast = line.message + 1u == _messages.size();
@@ -401,7 +445,7 @@ void ChatView::draw(Painter& paint) {
         for (int i = 0; paint.sees(SOUND_BARS) && i < 17; i++) {
             float wave = fabsf(sinf(_time * 7 + i * 0.8f) * sinf(i * 0.37f + _time * 2.3f));
             int half = 3 + (int)(3 * fabsf(sinf(_time * 2 + i * 0.5f)) + 16 * min(1.0f, _level * 1.3f) * wave);
-            paint.card(Box(53 + i * 8, 249 - half, 58 + i * 8, 249 + half), 2, Color::ACCENT);
+            paint.card(Box(53 + i * 8, 249 - half, 58 + i * 8, 249 + half), 2, Color::accent);
         }
         return;
     }
@@ -421,13 +465,13 @@ void ChatView::draw(Painter& paint) {
     }
     for (int i = 0; paint.sees(DOTS) && i < 3; i++) {
         int y = 248 - (int)(7 * max(0.0f, sinf(_time * 6 - i * 0.7f)));
-        paint.card(Box::sized(92 + i * 22, y - 6, 12, 12), 6, Color::ACCENT);
+        paint.card(Box::sized(92 + i * 22, y - 6, 12, 12), 6, Color::accent);
     }
 }
 
 // ================= QUICK PANEL =================
 
-static const Box SHEET(0, 112, 240, 340), VOLUME_BOX(6, 130, 234, 178);
+static const Box SHEET(0, 112, 240, 340);
 static const int TILES_Y = 184, TILE_PITCH_Y = 67;
 
 Box PanelView::tileBox(int tile) {
@@ -449,7 +493,7 @@ String PanelView::label(int tile) {
         case TIMER: return timerSecondsLeft() > 0 ? timeLeft(timerSecondsLeft()) : String("Timer");
         case ALARM:
             if (snoozeMinutesLeft() > 0) return String(snoozeMinutesLeft()) + " min";
-            return getAlarm() >= 0 ? minuteOfDay(getAlarm()) : String("Alarm");
+            return getAlarm() >= 0 ? clockText(getAlarm()) : String("Alarm");
         case CLOCK: return "Clock";
         case CHAT:  return "Chat";
         case QUIET: return "Quiet";
@@ -468,8 +512,7 @@ bool PanelView::isActive(int tile) const {
 }
 
 void PanelView::onOpen() {
-    _isSliding = false;
-    _volume = getVolume();
+    _volume.open();
     for (int i = 0; i < TILES; i++) _shown[i] = label(i) + isActive(i);
 }
 
@@ -482,30 +525,22 @@ void PanelView::onUpdate(float seconds) {
     }
 }
 
-void PanelView::slideTo(int x) {
-    int volume = constrain((int)lroundf((x - VOLUME_BOX.x0) * 20.0f / VOLUME_BOX.width()) * 5, 0, 100); // Steps of 5
-    if (volume == _volume) return;
-    _volume = volume;
-    redraw(VOLUME_BOX);
-}
-
 bool PanelView::onPress(int x, int y) {
-    _isSliding = y >= VOLUME_BOX.y0 - 4 && y < TILES_Y - 3;
-    if (_isSliding) slideTo(x);
-    return _isSliding;
+    bool isVolume = _volume.press(x, y);
+    onDrag(x, y);
+    return isVolume;
 }
 
 void PanelView::onDrag(int x, int y) {
-    if (_isSliding) slideTo(x);
+    if (_volume.slide(x)) redraw(_volume.box());
 }
 
 void PanelView::onRelease() {
-    if (_isSliding) setVolume(_volume); // Saves it, so only once
-    _isSliding = false;
+    _volume.release();
 }
 
 void PanelView::onTap(int x, int y) {
-    if (y < VOLUME_BOX.y0 - 4) {
+    if (y < _volume.box().y0) {
         _ui.open(Page::HOME);
         return;
     }
@@ -515,7 +550,7 @@ void PanelView::onTap(int x, int y) {
         case CLOCK:    setClockMode(!_ui.state().isClockHome); break; // Changes the home screen, which comes then
         case CHAT:     _ui.open(Page::CHAT); break;
         case QUIET:    setQuiet(!isQuiet()); break;
-        case SETTINGS: _ui.requestSettings(); break;
+        case SETTINGS: _ui.open(Page::SETTINGS); break;
     }
 }
 
@@ -524,15 +559,7 @@ void PanelView::draw(Painter& paint) {
     paint.card(SHEET, 18, Color::SHEET);
     paint.card(Box::sized(98, 118, 44, 4), 2, Color::HANDLE);
 
-    if (paint.sees(VOLUME_BOX)) {
-        paint.card(VOLUME_BOX, CORNER, Color::CARD);
-        paint.clip(Box(VOLUME_BOX.x0, VOLUME_BOX.y0, VOLUME_BOX.x0 + VOLUME_BOX.width() * _volume / 100, VOLUME_BOX.y1));
-        paint.card(VOLUME_BOX, CORNER, Color::SLIDER);
-        paint.unclip();
-        paint.icon(_volume > 0 ? Icon::SOUND : Icon::MUTE, 30, VOLUME_BOX.centerY(), Color::TEXT);
-        paint.text(String(_volume) + "%", 220, VOLUME_BOX.centerY(), Type::TEXT, Color::TEXT, Align::RIGHT);
-    }
-
+    _volume.draw(paint, CORNER);
     for (int i = 0; i < TILES; i++) {
         Box box = tileBox(i);
         if (!paint.sees(box)) continue;
@@ -556,7 +583,7 @@ void ClockView::read(String& time, String& date) {
         date = "Waiting for Wi-Fi";
         return;
     }
-    time = minuteOfDay(now.tm_hour * 60 + now.tm_min);
+    time = clockText(now.tm_hour * 60 + now.tm_min);
     date = String(DAYS[now.tm_wday]) + " " + now.tm_mday + " " + MONTHS[now.tm_mon];
 }
 
@@ -586,7 +613,7 @@ void ClockView::onUpdate(float seconds) {
     _status = newStatus;
 
     Weather weather = getWeather();
-    bool isWeatherNew = weather.isKnown != _weather.isKnown || weather.description != _weather.description || lroundf(weather.temperature) != lroundf(_weather.temperature);
+    bool isWeatherNew = weather.isKnown != _weather.isKnown || weather.description != _weather.description || withDegree(weather.temperature) != withDegree(_weather.temperature);
     if (isWeatherNew || isShadeNew) redraw(CLOCK_WEATHER);
     _weather = weather;
 }
@@ -620,11 +647,12 @@ static void drawOnTwoLines(Painter& paint, const String& text, int x, int y, int
 
 void ClockView::draw(Painter& paint) {
     auto shade = [&](uint32_t color) { return Painter::mix(color, Color::BACKGROUND, _isQuiet ? 0.55f : 0); };
-    uint32_t red = (_color >> 11) * 255 / 31, green = (_color >> 5 & 63) * 255 / 63, blue = (_color & 31) * 255 / 31;
-    uint32_t color = _color == 0xFFFF ? Color::TEXT : red << 16 | green << 8 | blue;
+    uint32_t color = _color == 0xFFFF ? Color::TEXT : Painter::fromRgb565(_color);
 
     drawStatus(paint);
-    paint.text(_time, 120, 170, Type::CLOCK, shade(color), Align::CENTER);
+    int digits = _time.indexOf(' '); // Then comes AM or PM
+    if (digits > 0) paint.text(_time.substring(digits + 1), 228, 133, Type::SMALL, shade(Color::DIM), Align::RIGHT);
+    paint.text(digits > 0 ? _time.substring(0, digits) : _time, 120, 170, Type::CLOCK, shade(color), Align::CENTER);
     paint.text(_date, 120, 226, Type::SMALL, shade(Color::DIM), Align::CENTER);
 
     if (!paint.sees(CLOCK_WEATHER)) return;
@@ -705,8 +733,8 @@ EyePlace TimerView::eyePlace() const {
 void TimerView::onOpen() {
     _seconds = timerSecondsLeft();
     _part = timerPartLeft();
-    _wheel.init(60, 56, 120);
-    _wheel.set(1, 120, _minutes, false, "%d");
+    _wheel.init(60, 56, 120, [](int minutes) { return String(minutes); });
+    _wheel.set(1, 120, _minutes, false);
 }
 
 Box TimerView::chipBox(int chip) {
@@ -782,7 +810,7 @@ void TimerView::onTap(int x, int y) {
 void TimerView::draw(Painter& paint) {
     drawHeader(paint, "Timer");
     if (_seconds > 0) {
-        paint.ring(RING_X, RING_Y, RING_RADIUS, RING_WIDTH, _part, Color::ACCENT, Color::RAISED);
+        paint.ring(RING_X, RING_Y, RING_RADIUS, RING_WIDTH, _part, Color::accent, Color::RAISED);
         paint.text(timeLeft(_seconds), RING_X, 186, Type::NUMBER, Color::TEXT, Align::CENTER);
         drawButton(paint, LEFT_BUTTON, "+1 min", Color::TEXT);
         drawButton(paint, RIGHT_BUTTON, "Stop", Color::BAD);
@@ -791,18 +819,30 @@ void TimerView::draw(Painter& paint) {
     _wheel.draw(paint);
     paint.text("min", 192, _wheel.box().centerY(), Type::TEXT, Color::DIM);
     for (int i = 0; i < 4; i++) drawButton(paint, chipBox(i), String(CHIP_MINUTES[i]), Color::TEXT);
-    drawButton(paint, WIDE_BUTTON, "Start", Color::INK, Color::ACCENT);
+    drawButton(paint, WIDE_BUTTON, "Start", Color::INK, Color::accent);
 }
 
 // ================= ALARM =================
 
+static const Box ALARM_HALF(196, 116, 240, 140);
+
+static String twoDigits(int value) {
+    return (value < 10 ? "0" : "") + String(value);
+}
+
+static String hourLabel(int hour) {
+    return getViewSettings().is12Hours ? String(hourOn12(hour)) : twoDigits(hour);
+}
+
 void AlarmView::onOpen() {
+    WheelsView::onOpen();
     int minute = getAlarm() >= 0 ? getAlarm() : 7 * 60;
-    _hour.init(26, 56, 80);
-    _minute.init(134, 56, 80);
-    _hour.set(0, 23, minute / 60, true, "%02d");
-    _minute.set(0, 59, minute % 60, true, "%02d");
-    _turning = nullptr;
+    int x = getViewSettings().is12Hours ? 6 : 26; // Leaves room for AM and PM
+    _left.init(x, 56, 80, hourLabel);
+    _right.init(x + 108, 56, 80, twoDigits);
+    _left.set(0, 23, minute / 60, true);
+    _right.set(0, 59, minute % 60, true);
+    _isAfternoon = _left.value() >= 12;
     _repeat = getAlarmRepeat();
     _isSnoozing = snoozeMinutesLeft() > 0;
 }
@@ -812,27 +852,13 @@ Box AlarmView::chipBox(int chip) {
 }
 
 void AlarmView::onUpdate(float seconds) {
-    if (_hour.update(seconds)) redraw(_hour.box());
-    if (_minute.update(seconds)) redraw(_minute.box());
+    WheelsView::onUpdate(seconds);
+    bool isAfternoon = _left.value() >= 12;
+    if (isAfternoon != _isAfternoon) redraw(ALARM_HALF);
+    _isAfternoon = isAfternoon;
     bool isSnoozing = snoozeMinutesLeft() > 0;
     if (isSnoozing != _isSnoozing) redraw(WIDE_BUTTON);
     _isSnoozing = isSnoozing;
-}
-
-bool AlarmView::onPress(int x, int y) {
-    _lastY = y;
-    _turning = _hour.box().contains(x, y) ? &_hour : _minute.box().contains(x, y) ? &_minute : nullptr;
-    return false;
-}
-
-void AlarmView::onDrag(int x, int y) {
-    if (_turning != nullptr) _turning->drag(y - _lastY);
-    _lastY = y;
-}
-
-void AlarmView::onRelease() {
-    _hour.release();
-    _minute.release();
 }
 
 Box AlarmView::buttonAt(int x, int y) const {
@@ -843,36 +869,35 @@ Box AlarmView::buttonAt(int x, int y) const {
 
 void AlarmView::onTap(int x, int y) {
     if (y >= BUTTONS_Y) {
-        if (!hasAlarm() || x >= 120) setAlarm(_hour.value() * 60 + _minute.value(), _repeat);
+        if (!hasAlarm() || x >= 120) setAlarm(_left.value() * 60 + _right.value(), _repeat);
         else if (_isSnoozing) stopSnooze();
         else setAlarm(-1, _repeat);
         _ui.back(); // The panel shows what is set now
     } else if (y >= CHIPS_Y) {
         _repeat = (AlarmRepeat)min(x / 80, 2);
         redraw(Box(0, CHIPS_Y, 240, BUTTONS_Y));
-    } else if (_hour.box().contains(x, y)) {
-        _hour.tap(y);
-    } else if (_minute.box().contains(x, y)) {
-        _minute.tap(y);
+    } else {
+        tapWheel(x, y);
     }
 }
 
 void AlarmView::draw(Painter& paint) {
     static const char* const REPEATS[] = {"Once", "Daily", "Mon-Fri"}; // By AlarmRepeat
     drawHeader(paint, "Alarm");
-    _hour.draw(paint);
-    _minute.draw(paint);
-    paint.text(":", 120, _hour.box().centerY(), Type::NUMBER, Color::TEXT, Align::CENTER);
+    _left.draw(paint);
+    _right.draw(paint);
+    paint.text(":", _left.box().x1 + 14, _left.box().centerY(), Type::NUMBER, Color::TEXT, Align::CENTER);
+    if (getViewSettings().is12Hours) paint.text(_isAfternoon ? "PM" : "AM", ALARM_HALF.centerX(), ALARM_HALF.centerY(), Type::TEXT, Color::TEXT, Align::CENTER);
     for (int i = 0; i < 3; i++) {
         bool isChosen = i == (int)_repeat;
-        drawButton(paint, chipBox(i), REPEATS[i], isChosen ? Color::INK : Color::TEXT, isChosen ? Color::ACCENT : Color::CARD);
+        drawButton(paint, chipBox(i), REPEATS[i], isChosen ? Color::INK : Color::TEXT, isChosen ? Color::accent : Color::CARD);
     }
     if (!hasAlarm()) {
-        drawButton(paint, WIDE_BUTTON, "Set alarm", Color::INK, Color::ACCENT);
+        drawButton(paint, WIDE_BUTTON, "Set alarm", Color::INK, Color::accent);
         return;
     }
     drawButton(paint, LEFT_BUTTON, _isSnoozing ? "End snooze" : "Turn off", Color::BAD);
-    drawButton(paint, RIGHT_BUTTON, "Set", Color::INK, Color::ACCENT);
+    drawButton(paint, RIGHT_BUTTON, "Set", Color::INK, Color::accent);
 }
 
 // ================= RINGING =================
@@ -884,7 +909,7 @@ bool RingView::isSnoozeButton(int y) const {
 }
 
 String RingView::title() const {
-    return _ui.state().ringText != nullptr ? String(_ui.state().ringText) : eyes.timeString;
+    return _ui.state().ringText != nullptr ? String(_ui.state().ringText) : timeNow(false);
 }
 
 void RingView::onOpen() {
@@ -901,7 +926,7 @@ void RingView::draw(Painter& paint) {
     bool isAlarm = _ui.state().ringText == nullptr;
     paint.text(_shown, 120, 172, isAlarm ? Type::BIG : Type::TITLE, Color::TEXT, Align::CENTER);
     if (isAlarm) {
-        paint.card(SNOOZE_BUTTON, 16, Color::ACCENT);
+        paint.card(SNOOZE_BUTTON, 16, Color::accent);
         paint.text("Snooze 10 min", 120, SNOOZE_BUTTON.centerY(), Type::TITLE, Color::INK, Align::CENTER);
     }
     const Box& stop = isAlarm ? STOP_BUTTON : ONLY_BUTTON;
