@@ -28,7 +28,7 @@ enum class EyeMove { FLOAT, BOUNCE, HOP, PULSE, BREATHE, TREMBLE, WOBBLE, SCAN, 
 enum class CoreShape { SQUARE, HEART, STAR, SWIRL };
 
 struct EyeColor { uint8_t outer[3], core[3]; }; // RGB
-static const EyeColor EYE_CYAN = {{0, 240, 255}, {80, 255, 255}};
+static const EyeColor EYE_CYAN = {{0, 240, 255}, {130, 255, 255}};
 
 struct Expression {
     EyeShape left, right;
@@ -36,6 +36,8 @@ struct Expression {
     float gazeX = 0, gazeY = 0;           // -1 to 1, used when hasGaze is set. Otherwise the eyes look around
     bool hasGaze = false;
     bool canBlink = true;
+    float ease = 0;                       // Seconds to get there slowly, without a bounce. 0 = as fast as the springs
+    float blinkTime = 1;                  // Tired eyes blink slower
     EyeMove move = EyeMove::FLOAT;
     CoreShape core = CoreShape::SQUARE;
     EyeColor color = EYE_CYAN;
@@ -84,7 +86,7 @@ inline Expression makeExpression(ExpressionId id) {
             l.upperLid = 0.22f; l.upperSlope = -0.15f; l.dy = 10; l.sy = 0.92f;
             r = l;
             look(0, 0.8f);
-            e.color = {{0, 160, 225}, {90, 205, 245}};
+            e.color = {{0, 160, 225}, {125, 215, 248}};
             e.move = EyeMove::BREATHE;
             break;
         case ExpressionId::ANGRY:
@@ -119,14 +121,17 @@ inline Expression makeExpression(ExpressionId id) {
             r = l;
             look(0, 0.7f);
             e.move = EyeMove::BREATHE;
+            e.ease = 2.4f;
+            e.blinkTime = 3;
             break;
         case ExpressionId::ASLEEP:
-            l.open = 0; l.dy = 14;
+            l.open = 0; l.upperLid = 0.50f; l.dy = 20; // The lid stays down, or it would lift while the sleepy eye closes
             r = l;
-            look(0, 0);
+            look(0, 0.7f);
             e.color = {{1, 178, 220}, {1, 178, 220}};
             e.move = EyeMove::BREATHE;
             e.canBlink = false;
+            e.ease = 2.8f;
             break;
         case ExpressionId::AWAKE:
             l.sx = 1.04f; l.sy = 1.12f; l.dy = -3;

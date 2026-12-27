@@ -22,6 +22,16 @@ static float approach(float value, float goal, float speed, float dt) {
     return value + (goal - value) * min(1.0f, speed * dt);
 }
 
+static float blend(float from, float to, float part) {
+    return from + (to - from) * part;
+}
+
+// Begins and ends slowly
+static float smooth(float part) {
+    part = constrain(part, 0.0f, 1.0f);
+    return part * part * (3 - 2 * part);
+}
+
 EyeShape Face::still() {
     EyeShape shape;
     float* values = (float*)&shape;
@@ -31,6 +41,11 @@ EyeShape Face::still() {
 
 void Face::setExpression(ExpressionId id) {
     if (id == _id) return;
+    _fromMotion = motion();
+    for (int i = 0; i < 2; i++) _from[i] = _now[i];
+    for (int k = 0; k < 6; k++) _fromColor[k] = _color[k];
+    _since = 0;
+
     _id = id;
     _goal = makeExpression(id);
     if (_goal.hasGaze) {
@@ -71,15 +86,19 @@ void Face::update(float seconds) {
 }
 
 void Face::step(float dt) {
+    _since += dt;
     _time += dt;
     if (_time > TIME_WRAP) _time -= TIME_WRAP;
 
+    float part = easedPart();
+    bool isSlow = _goal.ease > 0;
     for (int i = 0; i < 2; i++) {
+        const float* from = (const float*)&_from[i];
         const float* goal = (const float*)(i == 0 ? &_goal.left : &_goal.right);
         float* now = (float*)&_now[i];
         float* speed = (float*)&_speed[i];
         for (int k = 0; k < EYE_VALUES; k++) {
-            speed[k] += ((goal[k] - now[k]) * STIFFNESS - speed[k] * DAMPING) * dt;
+            speed[k] += ((blend(from[k], goal[k], part) - now[k]) * STIFFNESS - speed[k] * DAMPING) * dt;
             now[k] += speed[k] * dt;
         }
         bool isPoked = _pokedSide == (i == 0 ? -1 : 1);
@@ -87,15 +106,15 @@ void Face::step(float dt) {
     }
     for (int k = 0; k < 6; k++) {
         float goal = k < 3 ? _goal.color.outer[k] : _goal.color.core[k - 3];
-        _color[k] = approach(_color[k], goal, 10, dt);
+        _color[k] = approach(_color[k], blend(_fromColor[k], goal, part), 10, dt);
     }
-    _angle = approach(_angle, _goal.angle * DEG_TO_RAD, 12, dt);
+    _angle = approach(_angle, _goal.angle * DEG_TO_RAD, isSlow ? 2 : 12, dt);
     _tiltX = approach(_tiltX, _targetTiltX, 7, dt);
     _tiltY = approach(_tiltY, _targetTiltY, 7, dt);
     moveGaze(dt);
 
     if (_blink >= 0) {
-        _blink += dt;
+        _blink += dt / _goal.blinkTime;
         if (_blink > BLINK_CLOSING + BLINK_CLOSED + BLINK_OPENING) {
             _blink = -1;
             _nextBlink = random(100) < 15 ? 0.12f : randomFloat(2, 6); // Sometimes twice in a row
@@ -106,7 +125,7 @@ void Face::step(float dt) {
     }
 }
 
-// The eyes jump to a point and rest there. They never glide
+// The eyes jump to a point and rest there. They glide only while the robot gets tired
 void Face::moveGaze(float dt) {
     _nextLook -= dt;
     if (_goal.move == EyeMove::SCAN) {
@@ -120,8 +139,9 @@ void Face::moveGaze(float dt) {
         else if (random(100) < 35) lookAt(0, 0);
         else lookAt(randomFloat(-1, 1), randomFloat(-0.6f, 0.6f));
     }
-    _gazeX = approach(_gazeX, _targetX, 26, dt);
-    _gazeY = approach(_gazeY, _targetY, 26, dt);
+    float speed = _goal.ease > 0 ? 2.5f : 26;
+    _gazeX = approach(_gazeX, _targetX, speed, dt);
+    _gazeY = approach(_gazeY, _targetY, speed, dt);
 }
 
 float Face::lidClosed() const {
@@ -133,39 +153,57 @@ float Face::lidClosed() const {
     return left * left;
 }
 
+float Face::easedPart() const {
+    return _goal.ease > 0 ? smooth(_since / _goal.ease) : 1;
+}
+
+Face::Motion Face::goalMotion() const {
+    Motion m = {0, sinf(_time * 1.6f) * 1.5f, 1, 0};
+    switch (_goal.move) {
+        case EyeMove::BOUNCE:  m.y -= fabsf(sinf(_time * 5)) * 5; break;
+        case EyeMove::HOP:     m.y -= fabsf(sinf(_time * 8)) * 8; break;
+        case EyeMove::PULSE:   m.scale += 0.05f * max(0.0f, sinf(_time * 7)); break;
+        case EyeMove::BREATHE: m.y = sinf(_time * 1.3f) * 4; break;
+        case EyeMove::TREMBLE:
+            m.x = sinf(_time * 55) * 1.8f;
+            m.y = sinf(_time * 43) * 1.4f;
+            break;
+        case EyeMove::WOBBLE:
+            m.x = sinf(_time * 5) * 8;
+            m.y = cosf(_time * 5) * 5;
+            m.angle = sinf(_time * 4) * 6 * DEG_TO_RAD;
+            break;
+        default: break;
+    }
+    return m;
+}
+
+// Fades from the last movement into the new one, so the face never jumps
+Face::Motion Face::motion() const {
+    Motion m = goalMotion();
+    float part = smooth(_since / max(0.2f, _goal.ease));
+    m.x = blend(_fromMotion.x, m.x, part);
+    m.y = blend(_fromMotion.y, m.y, part);
+    m.scale = blend(_fromMotion.scale, m.scale, part);
+    m.angle = blend(_fromMotion.angle, m.angle, part);
+    return m;
+}
+
 FacePose Face::pose() const {
     FacePose pose;
     pose.time = _time;
     pose.core = _goal.core;
     pose.gazeX = _gazeX;
     pose.gazeY = _gazeY;
-    pose.angle = _angle;
-    pose.scale = 1;
-    pose.x = 0;
-    pose.y = sinf(_time * 1.6f) * 1.5f;
+    Motion m = motion();
+    pose.angle = _angle + m.angle;
+    pose.scale = m.scale;
+    pose.x = m.x + _tiltX;
+    pose.y = m.y + _tiltY;
     for (int k = 0; k < 3; k++) {
         pose.color.outer[k] = (uint8_t)constrain(_color[k], 0.0f, 255.0f);
         pose.color.core[k] = (uint8_t)constrain(_color[k + 3], 0.0f, 255.0f);
     }
-
-    switch (_goal.move) {
-        case EyeMove::BOUNCE:  pose.y -= fabsf(sinf(_time * 5)) * 5; break;
-        case EyeMove::HOP:     pose.y -= fabsf(sinf(_time * 8)) * 8; break;
-        case EyeMove::PULSE:   pose.scale += 0.05f * max(0.0f, sinf(_time * 7)); break;
-        case EyeMove::BREATHE: pose.y = sinf(_time * 1.3f) * 4; break;
-        case EyeMove::TREMBLE:
-            pose.x = sinf(_time * 55) * 1.8f;
-            pose.y = sinf(_time * 43) * 1.4f;
-            break;
-        case EyeMove::WOBBLE:
-            pose.x = sinf(_time * 5) * 8;
-            pose.y = cosf(_time * 5) * 5;
-            pose.angle = sinf(_time * 4) * 6 * DEG_TO_RAD;
-            break;
-        default: break;
-    }
-    pose.x += _tiltX;
-    pose.y += _tiltY;
 
     float lids = 1 - lidClosed();
     for (int i = 0; i < 2; i++) {
@@ -188,8 +226,8 @@ FacePose Face::pose() const {
         eye.upperSlope = now.upperSlope * shape;
         eye.lowerLid = now.lowerLid * shape;
         eye.lowerSlope = now.lowerSlope * shape;
-        eye.lowerBend = now.lowerBend * shape;
-        eye.coreSize = eye.h > 26 ? now.core : 0;
+        eye.lowerBend = max(0.0f, now.lowerBend * shape); // The spring overshoots
+        eye.coreSize = now.core * constrain((eye.h - 22) / 12, 0.0f, 1.0f); // Fades away while the eye closes
     }
     return pose;
 }

@@ -1,6 +1,6 @@
 # Plan: a new look for the robot
 
-27 December 2026. This is only the plan. Nothing in the firmware has changed yet.
+27 December 2026. Stage 1 is finished, see section 9.
 
 **Try it first:** open [ui_preview/index.html](ui_preview/index.html) in a browser. It shows the new eyes, reactions and screens, with as many dots as the robot's real screen.
 
@@ -202,7 +202,7 @@ Each stage is built on its own git branch, tested on the robot by me, and then t
 
 | Stage | What you get | How it is checked |
 | :--- | :--- | :--- |
-| **1. Eyes** (built, waiting for your verdict) | Theme switch, the new eyes with all expressions, blinks and gaze. Chat and menus still look like Classic | Pictures a second, memory, 60 Classic screens identical |
+| **1. Eyes** (finished) | Theme switch, the new eyes with all expressions, blinks and gaze. Chat and menus still look like Classic | Pictures a second, memory, 60 Classic screens identical |
 | **2. Reactions** | All reactions, mood, liveliness, listening, thinking and speaking eyes | Each event triggered by software, then by hand. No petting that turns into a chat |
 | **3. Daily screens** | Quick panel, chat, clock, weather, timer, ringing, quiet mode | Simulated touches on every button, alarm and timer over an open screen |
 | **4. Settings** | New settings and new colours for Wi-Fi, city, AI key, keyboard and welcome guide | The same tests as when those pages were built |
@@ -214,7 +214,7 @@ Classic works at every stage, so there is always a way back.
 
 | Risk | What we do |
 | :--- | :--- |
-| Eyes without pupils feel cold | You judge them on the robot after stage 1. A pupil is a small change |
+| Eyes without pupils feel cold | You tried them after stage 1 and liked them, with a slightly lighter centre |
 | Drawing smooth eyes is too slow | Solved in stage 1, see section 8 |
 | Dark blue looks grey on this display, because its light is always fully on | Compare with black in stage 1 |
 | Too little fast memory for chat and TLS | Measured in every stage during a real chat |

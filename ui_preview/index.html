@@ -34,7 +34,7 @@
 "use strict";
 // ---------- Colours. Background, cyan, red and pink are measured from the reference picture ----------
 const C = { bg: "#081424", card: "#13263d", card2: "#1f3a5a", text: "#eaf6ff", dim: "#93b4cc", ok: "#3ddc97", warn: "#ffc14d", bad: "#ff5a4d", ink: "#04121f" };
-const EYE_COLOURS = { Cyan: [[0, 240, 255], [80, 255, 255]], Amber: [[255, 170, 20], [255, 222, 110]], Green: [[40, 225, 120], [150, 255, 190]], Violet: [[150, 110, 255], [205, 180, 255]], White: [[205, 220, 235], [255, 255, 255]] };
+const EYE_COLOURS = { Cyan: [[0, 240, 255], [130, 255, 255]], Amber: [[255, 170, 20], [255, 222, 110]], Green: [[40, 225, 120], [150, 255, 190]], Violet: [[150, 110, 255], [205, 180, 255]], White: [[205, 220, 235], [255, 255, 255]] };
 let eyeColour = "Cyan";
 const FONT = '"Segoe UI", system-ui, sans-serif';
 const rgb = a => `rgb(${a.map(Math.round).join(",")})`;
@@ -53,14 +53,14 @@ const EXPR = {
   excited:    { name: "Excited", b: { sx: 1.10, sy: 1.12, dy: -4 }, shape: "star", col: [[0, 240, 255], [240, 255, 255]], move: "hop" },
   curious:    { name: "Curious", l: { sx: .92, sy: .84 }, r: { sx: 1.08, sy: 1.12 }, rot: 6, gaze: [.7, -.4] },
   confused:   { name: "Confused", l: { ul: .34, ula: -.03 }, r: { sy: 1.08 }, rot: -8, gaze: [-.6, -.7] },
-  sad:        { name: "Sad", b: { ul: .22, ula: -.15, dy: 10, sy: .92 }, gaze: [0, .8], col: [[0, 160, 225], [90, 205, 245]], move: "breathe" },
+  sad:        { name: "Sad", b: { ul: .22, ula: -.15, dy: 10, sy: .92 }, gaze: [0, .8], col: [[0, 160, 225], [125, 215, 248]], move: "breathe" },
   angry:      { name: "Angry", b: { ul: .30, ula: .12, dy: 2 }, gaze: [0, .1] },
   furious:    { name: "Furious", l: { ll: .14, lla: .08, dy: -7, sy: .9 }, r: { ul: .22, ula: .11, dy: 7 }, col: [[255, 56, 40], [254, 140, 254]], move: "tremble" },
   suspicious: { name: "On guard", b: { ul: .16, ll: .44, lla: -.05, dy: -10 }, move: "scan" },
   scared:     { name: "Scared", b: { sx: .66, sy: .70, rt: .42, rb: .42, core: .7 }, move: "tremble" },
   dizzy:      { name: "Dizzy", l: { sy: .9 }, r: { sy: 1.06 }, shape: "swirl", move: "wobble" },
-  sleepy:     { name: "Sleepy", b: { ul: .50, dy: 8 }, gaze: [0, .7], move: "breathe" },
-  asleep:     { name: "Asleep", b: { open: 0, dy: 14 }, col: [[1, 178, 220], [1, 178, 220]], move: "breathe", still: true },
+  sleepy:     { name: "Sleepy", b: { ul: .50, dy: 8 }, gaze: [0, .7], move: "breathe", ease: 2.4, slowBlink: 3 },
+  asleep:     { name: "Asleep", b: { open: 0, ul: .50, dy: 20 }, gaze: [0, .7], col: [[1, 178, 220], [1, 178, 220]], move: "breathe", still: true, ease: 2.8 },
   listening:  { name: "Listening", b: { sy: 1.08, sx: 1.02 }, gaze: [0, -.1], still: true },
   thinking:   { name: "Thinking", b: { ul: .16 }, move: "ponder" },
   wink:       { name: "Wink", l: { ll: .30, llb: .18 }, r: { open: 0, dy: 6 }, rot: 4 },
@@ -74,24 +74,24 @@ class Face {
     this.col = EYE_COLOURS[eyeColour].map(c => [...c]); this.blinkT = -1; this.nextBlink = 2; this.nextLook = 1.2; this.poke = [0, 0];
     this.set("neutral");
   }
-  set(name) { this.name = name; this.e = EXPR[name]; this.since = this.t; if (this.e.gaze) [this.tx, this.ty] = this.e.gaze; else this.nextLook = this.t + .5; }
+  set(name) { this.from = this.cur.map(c => ({ ...c })); this.fromCol = this.col.map(c => [...c]); this.name = name; this.e = EXPR[name]; this.since = this.t; if (this.e.gaze) [this.tx, this.ty] = this.e.gaze; else this.nextLook = this.t + .5; }
   blink() { if (this.blinkT < 0) this.blinkT = 0; }
   look(x, y) { if (Math.abs(x - this.tx) > .7) this.blink(); this.tx = x; this.ty = y; }
   step(dt) {
-    this.t += dt; const t = this.t, e = this.e;
+    this.t += dt; const t = this.t, e = this.e, u = e.ease ? Math.min(1, (t - this.since) / e.ease) : 1, part = u * u * (3 - 2 * u); // ease: seconds to get there slowly, without a bounce
     for (let i = 0; i < 2; i++) for (const k of KEYS) { // A spring with a small overshoot
-      const goal = { ...P0, ...e.b, ...(i ? e.r : e.l) }[k], v = this.vel[i];
+      const goal = mix(this.from[i][k], { ...P0, ...e.b, ...(i ? e.r : e.l) }[k], part), v = this.vel[i];
       v[k] += ((goal - this.cur[i][k]) * 320 - v[k] * 24) * dt; this.cur[i][k] += v[k] * dt;
     }
     this.rot += ((e.rot || 0) - this.rot) * Math.min(1, dt * 12);
-    const goal = e.col || EYE_COLOURS[eyeColour]; for (let j = 0; j < 2; j++) for (let k = 0; k < 3; k++) this.col[j][k] += (goal[j][k] - this.col[j][k]) * Math.min(1, dt * 10);
+    const goal = e.col || EYE_COLOURS[eyeColour]; for (let j = 0; j < 2; j++) for (let k = 0; k < 3; k++) this.col[j][k] += (mix(this.fromCol[j][k], goal[j][k], part) - this.col[j][k]) * Math.min(1, dt * 10);
     // Eyes jump to a new point and rest there, they never glide
     if (e.move === "scan") { this.tx = Math.sin(t * 1.3); this.ty = -.2; }
     else if (e.move === "ponder") { this.tx = .55 + .35 * Math.sign(Math.sin(t * 2.1)); this.ty = -.85; }
     else if (!e.gaze && t > this.nextLook) { const r = this.rand; if (r() < .35) this.look(0, 0); else this.look(r() * 2 - 1, r() * 1.2 - .6); this.nextLook = t + .8 + r() * 2.6; }
-    const q = Math.min(1, dt * 26); this.gx += (this.tx - this.gx) * q; this.gy += (this.ty - this.gy) * q;
+    const q = Math.min(1, dt * (e.ease ? 2.5 : 26)); this.gx += (this.tx - this.gx) * q; this.gy += (this.ty - this.gy) * q;
     this.jumpV += (-this.jump * 420 - this.jumpV * 22) * dt; this.jump += this.jumpV * dt;
-    if (this.blinkT >= 0) { this.blinkT += dt; if (this.blinkT > .28) { this.blinkT = -1; this.nextBlink = t + (this.rand() < .15 ? .12 : 2 + this.rand() * 4); } }
+    if (this.blinkT >= 0) { this.blinkT += dt / (e.slowBlink || 1); if (this.blinkT > .28) { this.blinkT = -1; this.nextBlink = t + (this.rand() < .15 ? .12 : 2 + this.rand() * 4); } }
     else if (t > this.nextBlink && !e.still) this.blink();
   }
   lid() { // 80 ms to close, 30 ms closed, 170 ms to open: fast down, slow up
